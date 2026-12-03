@@ -1,21 +1,146 @@
 # Outgate Service Template
 
-Шаблон прикладного Go-сервиса для [Outgate](https://github.com/solodyagin/outgate).
+Стартовый Go-проект для HTTP-сервиса, который вы хотите подключить к [Outgate](https://github.com/solodyagin/outgate). Скопируйте проект, добавьте свои handlers и развивайте его как отдельное приложение.
 
-## Текущий статус
+**Сейчас работает local-режим:** обычный HTTP-сервер на `127.0.0.1:8080`, примеры handlers, проверка готовности и graceful shutdown. Для него не нужны gateway, SDK, сертификаты или база данных. Запуск поддерживается на Linux и Windows без Docker и WSL.
 
-Репозиторий инициализирован документацией. Исходники сервиса, Go module, конфигурация, тесты и CI пока отсутствуют; собрать или запустить шаблон ещё нельзя.
+Подключение к gateway через SDK — следующий этап. Режимы development и production пока завершаются ошибкой до открытия порта; это ещё не готовый шаблон production-сервиса.
 
-Готовая интеграция шаблона требует incoming user middleware и Upgrade API пакета `client` и SDK release с фиксированной версией [outgate-sdk](https://github.com/solodyagin/outgate-sdk). SDK уже содержит wire codecs, модели lifecycle, HTTP signatures, QUIC bootstrap/control и потоковый HTTP/3, а также service-side `quicsession` driver для readiness/status, minor-1 drain/unregister и actual cleanup. Public `client.Client` уже предоставляет lifecycle, readiness wait, coalesced shutdown/security gate и sequential reconnect через explicit Connect callback. Встроенный verified QUIC dialer, static/callback/file atomic credential source и proactive renewal с bounded drain/actual cleanup старой сессии реализованы. Новая пара проверяется до drain, временная ошибка provider сохраняет рабочую сессию до expiry; Close/revoke/expiry и final gateway shutdown имеют приоритет. Обычный background ServiceHTTPClient и логический NewServiceRequest/discovery реализованы: signed streaming HTTPS/mTLS, bounded authenticated mount cache и explicit rebuild после 409 без business replay. Исходящая RS256 JWT delegation опубликована в [SDK b78c226](https://github.com/solodyagin/outgate-sdk/commit/b78c226): явные trusted key snapshots, WithUserContext/WithUserAssertion и обязательный user-security callback, user-call lease до 30s без renewal. [Пакет delivery в SDK 5855139](https://github.com/solodyagin/outgate-sdk/commit/5855139) объединяет входящую проверку HMAC/JWT, semantic claims equality и expected binding; он ещё не подключён как HTTP middleware. JWKS loader, trusted incoming context/replay integration, stream revocation lifecycle и WebSocket/Hijacker остаются в работе; самостоятельный готовый boilerplate пока отсутствует.
+## Быстрый старт
 
-## Планируемый состав
+Нужен **Go 1.27.4 или новее**, согласно [go.mod](go.mod). Сейчас проект использует только стандартную библиотеку Go.
 
-- Точка входа `cmd/service` и прикладные HTTP handlers `/hello`, `/health`, `/ready`.
-- Явно выбираемые режимы local, development и production.
-- Подключение к gateway через SDK, readiness и graceful shutdown.
-- Примеры конфигурации и инструкции запуска на Linux и Windows.
-- Тесты handlers, конфигурации и жизненного цикла сервиса.
+Получите исходники:
 
-Шаблон будет использовать опубликованную фиксированную версию SDK и не будет импортировать исходники gateway. Локальные `replace` не потребуются; файл `go.work` для сборки не требуется.
+```bash
+git clone https://github.com/solodyagin/outgate-service-template.git
+cd outgate-service-template
+```
 
-Требования к реализации и приёмке описаны в [руководстве по разработке сервисов](https://github.com/solodyagin/outgate/blob/main/docs/service-development.md) и [ТЗ, раздел 10.3](https://github.com/solodyagin/outgate/blob/main/docs/requirements.md#103-отдельные-репозитории-шлюза-sdk-и-шаблона-сервиса).
+На Linux, в Bash:
+
+```bash
+SERVICE_MODE=local go run ./cmd/service
+```
+
+На Windows, в PowerShell:
+
+```powershell
+$env:SERVICE_MODE = 'local'
+go run ./cmd/service
+```
+
+В другом терминале проверьте ответ. На Linux:
+
+```bash
+curl http://127.0.0.1:8080/hello
+curl http://127.0.0.1:8080/ready
+```
+
+На Windows:
+
+```powershell
+(Invoke-WebRequest http://127.0.0.1:8080/hello).Content
+(Invoke-WebRequest http://127.0.0.1:8080/ready).Content
+```
+
+`/hello` вернёт `Hello from Outgate service!`, а `/ready` — `ready`. Остановите приложение через **Ctrl+C**. Оно снимет readiness и даст активным запросам до 30 секунд на завершение, затем закроет оставшиеся соединения. На Linux также обрабатывается SIGTERM.
+
+## Что можно проверить локально
+
+```text
+HTTP-клиент → 127.0.0.1:8080 → ваш http.Handler
+```
+
+| GET-маршрут | Ответ | Назначение |
+|---|---|---|
+| `/hello` | `200`, приветствие | Пример прикладного handler |
+| `/health` | `200`, `ok` | Проверка работоспособности HTTP-процесса |
+| `/ready` | `200`, `ready`; при неготовности `503` | Локальная готовность приложения |
+| `/protected` | `401`, `authentication required` | Защищённый пример без подключённой аутентификации |
+
+Неизвестный путь возвращает `404`, неподдерживаемый метод для известного маршрута — `405`.
+
+Local-сервер слушает только IPv4 loopback; адрес пока не настраивается. Это режим разработки handlers, а не публичный listener. `/ready` не проверяет регистрацию в gateway, сертификаты или security policy. `/protected` всегда отказывает: произвольный Bearer token и заголовки `X-User-*` не создают проверенного пользователя.
+
+## Где писать свой код
+
+| Каталог | Что в нём менять |
+|---|---|
+| [`cmd/service`](cmd/service/) | Точка входа, сигналы, сообщения о запуске и ошибках |
+| [`internal/handlers`](internal/handlers/) | HTTP-маршруты и прикладные ответы |
+| [`internal/app`](internal/app/) | Запуск сервера, readiness и остановка |
+| [`internal/config`](internal/config/) | Чтение и проверка настроек приложения |
+
+Начните с нового маршрута в `internal/handlers` и теста для него. Handlers используют локальные URI вроде `/hello`; будущий публичный mount сервиса задаёт оператор gateway.
+
+При создании собственного сервиса измените module path в `go.mod` и соответствующий префикс импортов в Go-файлах, включая тесты. Например, замените `github.com/solodyagin/outgate-service-template` на module path вашего репозитория, затем выполните тесты. Шаблон копируется как основа проекта, а не устанавливается как библиотека. Обновления шаблона не переписывают ваш бизнес-код автоматически.
+
+## Сборка и проверки
+
+На Linux:
+
+```bash
+go build -o bin/service ./cmd/service
+SERVICE_MODE=local ./bin/service
+```
+
+На Windows:
+
+```powershell
+go build -o bin/service.exe ./cmd/service
+$env:SERVICE_MODE = 'local'
+.\bin\service.exe
+```
+
+Для проверок на Linux:
+
+```bash
+GOWORK=off GOPROXY=off go test ./...
+GOWORK=off GOPROXY=off go vet ./...
+GOWORK=off GOPROXY=off go test -race ./...
+```
+
+Race detector на Linux требует подходящего C toolchain. На Windows:
+
+```powershell
+$env:GOWORK = 'off'
+$env:GOPROXY = 'off'
+go test ./...
+go vet ./...
+```
+
+При установленном Go из `go.mod` проверки не требуют загрузки сторонних Go modules. CI выполняет native сборку, тесты и vet на Linux и Windows, а race-тесты — на Linux. Локальные `replace`, соседние checkout и `go.work` не нужны.
+
+## Подключение к Outgate: следующий этап
+
+В tunnel-режиме сервис сам устанавливает исходящее соединение к gateway. Gateway доставляет запросы через туннель к тому же прикладному `http.Handler`; отдельный публичный входящий порт сервиса не требуется.
+
+Для этого в шаблон ещё предстоит подключить [outgate-sdk](https://github.com/solodyagin/outgate-sdk), настроить входящую проверку подписей и replay, актуальную security policy, readiness и lifecycle клиента. SDK уже предоставляет [QUIC-подключение и credentials](https://github.com/solodyagin/outgate-sdk/blob/main/client/quic.md), [incoming delivery middleware](https://github.com/solodyagin/outgate-sdk/blob/main/delivery/README.md) и [межсервисный HTTPS-клиент](https://github.com/solodyagin/outgate-sdk/blob/main/client/service_http.md). В этом шаблоне они пока не используются.
+
+Оператор deployment выдаёт или согласует:
+
+- Адрес gateway, TLS server name, CA и trust domain.
+- Service ID, instance ID, версию и разрешённые пути/mounts.
+- Сертификат и private key экземпляра, deployment grant и параметры security policy.
+
+Приложение не выпускает grants самостоятельно. Секреты не помещают в исходники, README или логи. SDK будет обычной закреплённой зависимостью Go-проекта; исходники gateway разработчику сервиса для этого не нужны.
+
+Текущий единственный параметр приложения — `SERVICE_MODE`. Если он отсутствует, выбирается production. Поскольку tunnel-режимы ещё не реализованы, ни отсутствие credentials, ни ошибка конфигурации не переключают приложение в local автоматически.
+
+## Если запуск не удался
+
+| Сообщение или симптом | Что проверить |
+|---|---|
+| `production mode is not implemented` | Для локальной разработки явно задайте `SERVICE_MODE=local` в том же терминале |
+| `development tunnel mode is not implemented` | Development-подключение ещё не добавлено; для handlers используйте local |
+| `invalid SERVICE_MODE` | Значение должно быть точным; для текущего запуска подходит `local` |
+| Ошибка bind / адрес уже используется | Освободите `127.0.0.1:8080`; второй экземпляр не сможет занять тот же порт |
+| `/protected` возвращает `401` | Это ожидаемо: собственной auth-интеграции пока нет |
+| Нет доступа с другой машины | Local listener принимает соединения только через loopback |
+
+Подробный контракт следующих этапов: [руководство по разработке сервисов](https://github.com/solodyagin/outgate/blob/main/docs/service-development.md) и [ТЗ, раздел 10.3](https://github.com/solodyagin/outgate/blob/main/docs/requirements.md#103-отдельные-репозитории-шлюза-sdk-и-шаблона-сервиса). Эти документы описывают также возможности, ещё не реализованные в шаблоне.
+
+## Лицензия
+
+MIT. См. [LICENSE](LICENSE).
