@@ -7,12 +7,14 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,7 +26,7 @@ import (
 	v1 "github.com/solodyagin/outgate-sdk/protocol/v1"
 )
 
-func TestIssuerAuthorityBindingsSignedIncomingAndLifecycle(t *testing.T) {
+func TestFileIssuerAuthorityBindingsSignedIncomingAndLifecycle(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -38,9 +40,20 @@ func TestIssuerAuthorityBindingsSignedIncomingAndLifecycle(t *testing.T) {
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	server.StartTLS()
 	defer server.Close()
-	roots := x509.NewCertPool()
-	roots.AddCert(server.Certificate())
-	source, err := NewIssuerAuthority(delegation.IssuerConfig{Issuer: "https://issuer.example", Claims: delegation.ClaimMap{UserID: "sub", Roles: "roles", SessionID: "sid"}, JWKS: delegation.JWKSConfig{URL: server.URL + "/jwks", Roots: roots}}, nil)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "issuer-ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	profileFields := map[string]any{"profile": "outgate-template-issuer-v1", "mode": "production", "issuer": "https://issuer.example", "jwks_url": server.URL + "/jwks", "ca_file": "issuer-ca.pem", "clock_skew": "0s", "cache_ttl": "5m", "refresh_interval": "1m", "fetch_timeout": "2s", "claims": map[string]string{"user_id": "sub", "roles": "roles", "session_id": "sid"}, "attribute_headers": map[string]string{}}
+	raw, err := json.Marshal(profileFields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(root, "issuer.json")
+	if err := os.WriteFile(name, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	source, err := LoadIssuerAuthority(t.Context(), name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +118,22 @@ func TestIssuerAuthorityBindingsSignedIncomingAndLifecycle(t *testing.T) {
 	if _, err := bad.CheckSecurity(t.Context()); err == nil {
 		t.Fatal("invalid lease capped into allow")
 	}
+	// File trust expiry is an independent hard gate, even for a usable cache.
+	originalUntil := source.caUntil
+	short := time.Now().Add(100 * time.Millisecond)
+	source.caUntil = short
+	until, err := bound.CheckSecurity(t.Context())
+	if err != nil || !until.Equal(short) {
+		t.Fatal("file CA expiry not applied", err)
+	}
+	source.caUntil = time.Now().Add(-time.Second)
+	if _, err := bound.CheckSecurity(t.Context()); err == nil {
+		t.Fatal("expired file CA allowed security")
+	}
+	if _, err := source.issuer.Health(t.Context()); err != nil {
+		t.Fatal("test did not isolate file trust gate")
+	}
+	source.caUntil = originalUntil
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- source.Run(ctx) }()

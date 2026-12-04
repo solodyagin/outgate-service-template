@@ -70,3 +70,6 @@ readiness recovery gate и health fence без изменения borrowed NewTu
 
 [Typed issuer authority](issuer-authority.md) связывает managed JWT verifier и
 issuer availability с независимым CheckSecurity, без auto-start или CLI mode.
+
+[Issuer file profile](issuer-profile.md) загружает protected deployment input в
+managed source; JWKS fetch и Run/Shutdown по-прежнему запускаются явно.

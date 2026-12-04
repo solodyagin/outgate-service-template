@@ -1,0 +1,20 @@
+{
+  "profile": "outgate-template-issuer-v1",
+  "mode": "production",
+  "issuer": "https://identity.example.com/",
+  "jwks_url": "https://identity.example.com/.well-known/jwks.json",
+  "ca_file": "trust/issuer-ca.pem",
+  "clock_skew": "30s",
+  "cache_ttl": "5m",
+  "refresh_interval": "1m",
+  "fetch_timeout": "2s",
+  "claims": {
+    "user_id": "sub",
+    "roles": "roles",
+    "session_id": "sid",
+    "tenant_id": "tenant_id"
+  },
+  "attribute_headers": {
+    "tenant_id": "X-User-Tenant-ID"
+  }
+}

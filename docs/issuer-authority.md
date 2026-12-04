@@ -37,4 +37,7 @@ unknown-kid network adapter этим binding пока не включён.
 проверенную identity, initial unready, сохранение replay/caller config, отказ на
 override/invalid lease и source cancellation/shutdown fence. Они не выполняют
 production gateway→reverse HTTP3→template dispatch. Production/development CLI,
-protected issuer file profile/ACL/reload и полные authority bootstrap ещё нужны.
+operator ACL/reload и полные authority bootstrap ещё нужны.
+
+[File profile loader](issuer-profile.md) теперь создаёт тот же typed source через
+LoadIssuerAuthority с detached config/explicit CA и additional CA expiry gate.
