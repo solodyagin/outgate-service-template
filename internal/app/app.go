@@ -1,4 +1,4 @@
-// Package app owns the local HTTP server lifecycle. Tunnel modes remain disabled.
+// Package app owns local HTTP and prepared SDK runtimes. CLI tunnel modes remain disabled.
 package app
 
 import (

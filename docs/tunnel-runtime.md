@@ -1,0 +1,61 @@
+# SDK runtime шаблона
+
+`internal/app.NewTunnel(TunnelConfig)` — composition boundary для доверенной
+интеграции deployment. Он создаёт реальный pinned SDK Client и использует тот же
+прикладной mux, что local-режим. Это Go API внутри шаблона; CLI production и
+development по-прежнему отклоняются до открытия listener. Готового file/env
+bootstrap для security authorities здесь нет.
+
+## Что передать
+
+- Подготовленный production `client.QUICConfig`: точная регистрация, CA,
+  trust domain и CredentialSource с настоящей согласованной cert/grant парой.
+- `delivery.HandlerConfig`: verifier, durable replay store/namespace, Prepare
+  с transport/grant/session checks и Authorize с актуальной policy/revocation.
+  NativeExpiry обязателен. Эти проверки независимы от общего readiness gate.
+- `CheckSecurity(ctx)`: текущая согласованная проверка обязательных policy,
+  key-health, credential revocation и replay/recovery зависимостей именно этой
+  регистрации. Возвращает future lease не более5s на момент завершения проверки.
+  Cached key, TLS handshake и наличие конфигурации сами по себе не дают allow.
+
+Initial QUIC Session.SecurityReady должен быть false, SecurityDeadline — zero:
+runtime сам обновляет gate после подключения и свежей проверки. Начальный
+security timestamp не превращается в неподвижный credential/session hard bound.
+ReadinessCheck локальных зависимостей можно передать в QUIC.Session; SDK сверяет
+его с registration flag. Конструктор не вызывает callbacks и не выполняет I/O.
+Incomplete/mixed settings и development QUIC отклоняются.
+
+## Lifecycle и ownership
+
+Запустите `Tunnel.Run(ctx)` один раз, затем используйте `WaitReady(ctx)` и
+`Status()`. `/ready` отражает SDK Ready, не факт успешного TLS handshake. Failed
+preflight закрывает Client до вызова credential source. Пока сессии нет, успешная
+проверка не создаёт ready; после attach требуется новая текущая проверка.
+
+Один observer вызывается последовательно: Interval/Timeout по умолчанию1s,
+допускается только уменьшение. Provider обязан соблюдать context. Ошибка, panic,
+invalid lease или timeout отзывают SDK Client, не публикуют новый allow и не
+запускают replacement callback. Timeout отзывает native I/O до ожидания actual
+callback return; поздний успех не оживляет runtime. Истечение уже установленной
+lease независимо обеспечивает SDK. Raw provider errors/panic text не выдаются
+через runtime errors.
+
+Отмена Run запрашивает SDK graceful shutdown с бюджетом≤30s; credential/security
+hard bounds могут завершить I/O раньше. `Close(ctx)` ждёт также template observer,
+при отсутствии caller deadline использует30s. Его timeout не означает actual
+cleanup. Дождитесь возврата Run перед закрытием borrowed replay/metadata stores,
+credentials и других ресурсов callbacks. Зависший callback может задержать Run;
+runtime сохраняет владельца, а не объявляет capacity свободной.
+
+SDK сам управляет transport reconnect; runtime не повторяет business requests.
+Graceful drain не продлевает права или lease. Сам SDK входящий middleware,
+текущая per-request авторизация и replay commit сохраняют свои ограничения.
+
+## Границы проверки
+
+Lifecycle/observer tests используют явный test client seam. Отдельно проверены
+реальные SDK construction и terminal credential acquisition failure без сетевого
+подключения. Это не acceptance real gateway→signed reverse HTTP/3: настоящий
+trusted authority bootstrap, network acceptance, protected reload и CLI tunnel
+profiles остаются следующей работой. Test callbacks не являются production
+providers. Шаблон не поставляет issuer/grant/replay allow-all реализацию.

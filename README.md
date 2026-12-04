@@ -2,13 +2,13 @@
 
 Стартовый Go-проект для HTTP-сервиса, который вы хотите подключить к [Outgate](https://github.com/solodyagin/outgate). Скопируйте проект, добавьте свои handlers и развивайте его как отдельное приложение.
 
-**Сейчас работает local-режим:** обычный HTTP-сервер на `127.0.0.1:8080`, примеры handlers, проверка готовности и graceful shutdown. Для него не нужны gateway, SDK, сертификаты или база данных. Запуск поддерживается на Linux и Windows без Docker и WSL.
+**Сейчас работает local-режим:** обычный HTTP-сервер на `127.0.0.1:8080`, примеры handlers, проверка готовности и graceful shutdown. Для него не нужны gateway, сертификаты или база данных. Запуск поддерживается на Linux и Windows без Docker и WSL.
 
-Подключение к gateway через SDK — следующий этап. Режимы development и production пока завершаются ошибкой до открытия порта; это ещё не готовый шаблон production-сервиса.
+Runtime для подключения через SDK добавлен как Go API для подготовленной deployment-конфигурации; его настройка для запуска из CLI — следующий этап. Режимы development и production пока завершаются ошибкой до открытия порта; это ещё не готовый шаблон production-сервиса.
 
 ## Быстрый старт
 
-Нужен **Go 1.27.4 или новее**, согласно [go.mod](go.mod). Сейчас проект использует только стандартную библиотеку Go.
+Нужен **Go 1.27.4 или новее**, согласно [go.mod](go.mod). SDK закреплён в `go.mod`; первая сборка загружает Go dependencies через сеть. Отдельный процесс SDK не требуется.
 
 Получите исходники:
 
@@ -69,7 +69,7 @@ Local-сервер слушает только IPv4 loopback; адрес пок�
 |---|---|
 | [`cmd/service`](cmd/service/) | Точка входа, сигналы, сообщения о запуске и ошибках |
 | [`internal/handlers`](internal/handlers/) | HTTP-маршруты и прикладные ответы |
-| [`internal/app`](internal/app/) | Запуск сервера, readiness и остановка |
+| [`internal/app`](internal/app/) | Local-сервер, SDK runtime, readiness и остановка |
 | [`internal/config`](internal/config/) | Чтение и проверка настроек приложения |
 
 Начните с нового маршрута в `internal/handlers` и теста для него. Handlers используют локальные URI вроде `/hello`; будущий публичный mount сервиса задаёт оператор gateway.
@@ -96,6 +96,7 @@ $env:SERVICE_MODE = 'local'
 Для проверок на Linux:
 
 ```bash
+GOWORK=off go mod download
 GOWORK=off GOPROXY=off go test ./...
 GOWORK=off GOPROXY=off go vet ./...
 GOWORK=off GOPROXY=off go test -race ./...
@@ -105,18 +106,19 @@ Race detector на Linux требует подходящего C toolchain. На
 
 ```powershell
 $env:GOWORK = 'off'
+go mod download
 $env:GOPROXY = 'off'
 go test ./...
 go vet ./...
 ```
 
-При установленном Go из `go.mod` проверки не требуют загрузки сторонних Go modules. CI выполняет native сборку, тесты и vet на Linux и Windows, а race-тесты — на Linux. Локальные `replace`, соседние checkout и `go.work` не нужны.
+После первой загрузки dependencies проверки можно выполнять с `GOPROXY=off`. Версии, лицензии, SBOM и дополнительные команды проверки описаны в [dependencies](docs/dependencies.md). CI выполняет native сборку, тесты и vet на Linux и Windows, а race-тесты — на Linux. Локальные `replace`, соседние checkout и `go.work` не нужны.
 
-## Подключение к Outgate: следующий этап
+## Подключение к Outgate
 
 В tunnel-режиме сервис сам устанавливает исходящее соединение к gateway. Gateway доставляет запросы через туннель к тому же прикладному `http.Handler`; отдельный публичный входящий порт сервиса не требуется.
 
-Для этого в шаблон ещё предстоит подключить [outgate-sdk](https://github.com/solodyagin/outgate-sdk), настроить входящую проверку подписей и replay, актуальную security policy, readiness и lifecycle клиента. SDK уже предоставляет [QUIC-подключение и credentials](https://github.com/solodyagin/outgate-sdk/blob/main/client/quic.md), [incoming delivery middleware](https://github.com/solodyagin/outgate-sdk/blob/main/delivery/README.md) и [межсервисный HTTPS-клиент](https://github.com/solodyagin/outgate-sdk/blob/main/client/service_http.md). В этом шаблоне они пока не используются.
+В шаблон добавлен [SDK runtime](docs/tunnel-runtime.md) для подготовленных QUIC credentials, входящего middleware и текущей security authority. Он управляет lifecycle клиента и readiness. Чтобы включить запуск из CLI, ещё требуется загрузка настоящей deployment-конфигурации, policy/revocation источники и durable replay bootstrap. SDK уже предоставляет [QUIC-подключение и credentials](https://github.com/solodyagin/outgate-sdk/blob/main/client/quic.md), [incoming delivery middleware](https://github.com/solodyagin/outgate-sdk/blob/main/delivery/README.md) и [межсервисный HTTPS-клиент](https://github.com/solodyagin/outgate-sdk/blob/main/client/service_http.md). Наличие runtime API не означает готовность production-подключения: CLI tunnel-режимы пока закрыты.
 
 Оператор deployment выдаёт или согласует:
 
@@ -124,9 +126,9 @@ go vet ./...
 - Service ID, instance ID, версию и разрешённые пути/mounts.
 - Сертификат и private key экземпляра, deployment grant и параметры security policy.
 
-Приложение не выпускает grants самостоятельно. Секреты не помещают в исходники, README или логи. SDK будет обычной закреплённой зависимостью Go-проекта; исходники gateway разработчику сервиса для этого не нужны.
+Приложение не выпускает grants самостоятельно. Секреты не помещают в исходники, README или логи. SDK подключён как закреплённая зависимость Go-проекта; исходники gateway разработчику сервиса для этого не нужны.
 
-Текущий единственный параметр приложения — `SERVICE_MODE`. Если он отсутствует, выбирается production. Поскольку tunnel-режимы ещё не реализованы, ни отсутствие credentials, ни ошибка конфигурации не переключают приложение в local автоматически.
+Текущий единственный параметр приложения — `SERVICE_MODE`. Если он отсутствует, выбирается production. Пока CLI tunnel-режимы недоступны, ни отсутствие credentials, ни ошибка конфигурации не переключают приложение в local автоматически.
 
 ## Если запуск не удался
 
@@ -143,4 +145,4 @@ go vet ./...
 
 ## Лицензия
 
-MIT. См. [LICENSE](LICENSE).
+MIT. См. [LICENSE](LICENSE). Лицензии зависимостей — в [dependencies](docs/dependencies.md).

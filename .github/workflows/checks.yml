@@ -21,6 +21,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: go mod download
+        env:
+          GOPROXY: 'https://proxy.golang.org,direct'
+      - run: go mod verify
+      - run: python -B tests/verify_sbom.py
       - run: go build ./...
       - run: go test ./...
       - run: go vet ./...
