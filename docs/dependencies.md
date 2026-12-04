@@ -16,13 +16,25 @@
 | golang.org/x/net | v0.63.0 | BSD-3-Clause |
 | golang.org/x/sys | v0.50.0 | BSD-3-Clause |
 | golang.org/x/text | v0.44.0 | BSD-3-Clause |
+| github.com/dustin/go-humanize | v1.1.0 | MIT |
+| github.com/google/uuid | v1.6.0 | BSD-3-Clause |
+| github.com/mattn/go-isatty | v0.0.24 | MIT |
+| github.com/ncruces/go-strftime | v1.1.0 | MIT |
+| github.com/remyoudompheng/bigfft | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause |
+| modernc.org/libc | v1.80.1 | BSD-3-Clause |
+| modernc.org/mathutil | v1.7.1 | BSD-3-Clause |
+| modernc.org/memory | v1.12.1 | BSD-3-Clause |
+| modernc.org/sqlite | v1.62.0 | BSD-3-Clause |
 
 Версии и checksums закреплены в go.mod/go.sum. [SBOM](sbom.cdx.json) описывает
 compiled test inventory Linux/Windows amd64 и Go1.27.4, не аттестацию release binary.
 Уведомления о лицензиях сохранены в [third-party](third-party/); Go notice совпадает
-с ранее сохранённым notice той же версии в SDK. SQLite не входит в этот compiled
-inventory: runtime принимает подготовленный replay store через SDK interface.
-Сам интерфейс не доказывает durability или recovery произвольной реализации.
+с ранее сохранённым notice той же версии в SDK. SQLite replay теперь входит в
+compiled inventory: Linux14 modules, Windows15, union16. Версии новых compiled
+modules взяты из того же pinned SDK graph, без обновления SDK или прежних
+версий. Для modernc SQLite/libc/memory сохранены также вложенные third-party
+notices. Bootstrap использует SDK SQLite с explicit initialization и recovery
+barrier; произвольный ReplayStore interface по-прежнему не доказывает durability.
 
 Из корня checkout, Bash:
 

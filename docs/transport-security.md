@@ -76,5 +76,7 @@ Windows. Loader не проверяет owner/ACL, не sandbox-ит symlink/TOC
 Тесты используют реальные PEM files и SDK source/constructor, проверяют manifest
 поколения, отсутствие credential acquisition при bootstrap, negative JSON/CA
 сценарии и trust lease bounds. Test authorities не являются production provider.
-Нативный ACL deployment acceptance, полный issuer/replay/revocation bootstrap,
+[SQLite replay bootstrap](replay-bootstrap.md) теперь отдельно связывает owned
+store с readiness/health; trusted epoch остаётся внешним input.
+Нативный ACL deployment acceptance, полный issuer/revocation bootstrap,
 protected reload, CLI binding и signed gateway→reverse HTTP3 acceptance ещё нужны.

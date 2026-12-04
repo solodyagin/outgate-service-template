@@ -61,6 +61,9 @@ Graceful drain не продлевает права или lease. Сам SDK в�
 Lifecycle/observer tests используют явный test client seam. Отдельно проверены
 реальные SDK construction и terminal credential acquisition failure без сетевого
 подключения. Это не acceptance real gateway→signed reverse HTTP/3: настоящий
-полный trusted authority/replay bootstrap, network acceptance, protected reload и CLI tunnel
+полный trusted authority bootstrap, network acceptance, protected reload и CLI tunnel
 profiles остаются следующей работой. Test callbacks не являются production
 providers. Шаблон не поставляет issuer/grant/replay allow-all реализацию.
+
+[SQLite replay bootstrap](replay-bootstrap.md) добавляет owned durable store,
+readiness recovery gate и health fence без изменения borrowed NewTunnel API.
