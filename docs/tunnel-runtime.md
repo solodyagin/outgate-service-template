@@ -67,3 +67,6 @@ providers. Шаблон не поставляет issuer/grant/replay allow-all 
 
 [SQLite replay bootstrap](replay-bootstrap.md) добавляет owned durable store,
 readiness recovery gate и health fence без изменения borrowed NewTunnel API.
+
+[Typed issuer authority](issuer-authority.md) связывает managed JWT verifier и
+issuer availability с независимым CheckSecurity, без auto-start или CLI mode.

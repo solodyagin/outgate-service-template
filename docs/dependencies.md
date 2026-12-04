@@ -1,6 +1,6 @@
 # Зависимости и проверки
 
-Шаблон закрепляет опубликованный SDK `v0.0.0-20261204173707-03a397e5f62b`,
+Шаблон закрепляет опубликованный SDK `v0.0.0-20261204181001-6a24e9cb3b7e`,
 совпадающий с проверенным pin gateway. Это промежуточный pseudo-version для
 разработки, не обещанный SemVer release готового boilerplate. SDK импортируется
 обычным Go tooling; local replace, соседние checkout и gateway imports отсутствуют.
@@ -9,7 +9,7 @@
 
 | Собранный модуль | Версия | Лицензия |
 |---|---|---|
-| github.com/solodyagin/outgate-sdk | v0.0.0-20261204173707-03a397e5f62b | MIT |
+| github.com/solodyagin/outgate-sdk | v0.0.0-20261204181001-6a24e9cb3b7e | MIT |
 | github.com/quic-go/quic-go | v0.65.0 | MIT |
 | github.com/quic-go/qpack | v0.6.0 | MIT |
 | golang.org/x/crypto | v0.59.0 | BSD-3-Clause |
@@ -61,3 +61,8 @@ KeySnapshot TTL≤5min. В template обновлена только зависи
 configuration, refresh scheduler и current incoming authorities ещё не подключены.
 Наличие API не открывает production/development CLI. SDK license text проверен
 против скачанного модуля; pseudo-version не объявляется SemVer release.
+
+SDK pin `6a24e9c` включает managed Issuer runtime; typed
+[IssuerAuthority](issuer-authority.md) связывает его с incoming verifier/security
+gate и explicit owned Run/Shutdown. Generic production issuer file profile и
+context-aware unknown-kid incoming adapter остаются следующей работой.
