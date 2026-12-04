@@ -1,4 +1,4 @@
-// Package config validates the explicitly selected application mode.
+// Package config validates application mode and deployment startup settings.
 package config
 
 import "errors"

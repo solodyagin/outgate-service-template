@@ -4,7 +4,12 @@
 интеграции deployment. Он создаёт реальный pinned SDK Client и использует тот же
 прикладной mux, что local-режим. Это Go API внутри шаблона; CLI production и
 development по-прежнему отклоняются до открытия listener. Готового file/env
-bootstrap для security authorities здесь нет.
+bootstrap для security authorities здесь нет. [Deployment config API](deployment-config.md)
+уже проверяет bounded env snapshot и формирует detached SDK registration; он
+сам не загружает файлы и пока не подключён к CLI. Отдельный
+[transport bootstrap](transport-security.md) уже загружает operator-protected
+transport profile/CA и создаёт SDK manifest provider; actual authorities остаются
+обязательными внешними integration inputs.
 
 ## Что передать
 
@@ -56,6 +61,6 @@ Graceful drain не продлевает права или lease. Сам SDK в�
 Lifecycle/observer tests используют явный test client seam. Отдельно проверены
 реальные SDK construction и terminal credential acquisition failure без сетевого
 подключения. Это не acceptance real gateway→signed reverse HTTP/3: настоящий
-trusted authority bootstrap, network acceptance, protected reload и CLI tunnel
+полный trusted authority/replay bootstrap, network acceptance, protected reload и CLI tunnel
 profiles остаются следующей работой. Test callbacks не являются production
 providers. Шаблон не поставляет issuer/grant/replay allow-all реализацию.

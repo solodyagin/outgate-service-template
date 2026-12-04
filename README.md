@@ -4,7 +4,7 @@
 
 **Сейчас работает local-режим:** обычный HTTP-сервер на `127.0.0.1:8080`, примеры handlers, проверка готовности и graceful shutdown. Для него не нужны gateway, сертификаты или база данных. Запуск поддерживается на Linux и Windows без Docker и WSL.
 
-Runtime для подключения через SDK добавлен как Go API для подготовленной deployment-конфигурации; его настройка для запуска из CLI — следующий этап. Режимы development и production пока завершаются ошибкой до открытия порта; это ещё не готовый шаблон production-сервиса.
+Runtime для подключения через SDK добавлен как Go API для подготовленной deployment-конфигурации; [transport bootstrap](docs/transport-security.md) загружает CA и создаёт SDK credential manifest provider; подключение полных security authorities и запуск из CLI — следующие этапы. Режимы development и production пока завершаются ошибкой до открытия порта; это ещё не готовый шаблон production-сервиса.
 
 ## Быстрый старт
 
@@ -118,7 +118,7 @@ go vet ./...
 
 В tunnel-режиме сервис сам устанавливает исходящее соединение к gateway. Gateway доставляет запросы через туннель к тому же прикладному `http.Handler`; отдельный публичный входящий порт сервиса не требуется.
 
-В шаблон добавлен [SDK runtime](docs/tunnel-runtime.md) для подготовленных QUIC credentials, входящего middleware и текущей security authority. Он управляет lifecycle клиента и readiness. Чтобы включить запуск из CLI, ещё требуется загрузка настоящей deployment-конфигурации, policy/revocation источники и durable replay bootstrap. SDK уже предоставляет [QUIC-подключение и credentials](https://github.com/solodyagin/outgate-sdk/blob/main/client/quic.md), [incoming delivery middleware](https://github.com/solodyagin/outgate-sdk/blob/main/delivery/README.md) и [межсервисный HTTPS-клиент](https://github.com/solodyagin/outgate-sdk/blob/main/client/service_http.md). Наличие runtime API не означает готовность production-подключения: CLI tunnel-режимы пока закрыты.
+В шаблон добавлен [SDK runtime](docs/tunnel-runtime.md) для подготовленных QUIC credentials, входящего middleware и текущей security authority. Он управляет lifecycle клиента и readiness. Добавлены [deployment env snapshot](docs/deployment-config.md) и [transport profile loader](docs/transport-security.md). Чтобы включить запуск из CLI, ещё требуются настоящие policy/revocation источники и durable replay bootstrap. SDK уже предоставляет [QUIC-подключение и credentials](https://github.com/solodyagin/outgate-sdk/blob/main/client/quic.md), [incoming delivery middleware](https://github.com/solodyagin/outgate-sdk/blob/main/delivery/README.md) и [межсервисный HTTPS-клиент](https://github.com/solodyagin/outgate-sdk/blob/main/client/service_http.md). Наличие runtime API не означает готовность production-подключения: CLI tunnel-режимы пока закрыты.
 
 Оператор deployment выдаёт или согласует:
 
@@ -128,7 +128,7 @@ go vet ./...
 
 Приложение не выпускает grants самостоятельно. Секреты не помещают в исходники, README или логи. SDK подключён как закреплённая зависимость Go-проекта; исходники gateway разработчику сервиса для этого не нужны.
 
-Текущий единственный параметр приложения — `SERVICE_MODE`. Если он отсутствует, выбирается production. Пока CLI tunnel-режимы недоступны, ни отсутствие credentials, ни ошибка конфигурации не переключают приложение в local автоматически.
+Текущий единственный параметр CLI — `SERVICE_MODE`. Для следующего bootstrap-этапа добавлен отдельный [deployment configuration API](docs/deployment-config.md), проверяющий production env snapshot; CLI пока его не использует. Если он отсутствует, выбирается production. Пока CLI tunnel-режимы недоступны, ни отсутствие credentials, ни ошибка конфигурации не переключают приложение в local автоматически.
 
 ## Если запуск не удался
 
