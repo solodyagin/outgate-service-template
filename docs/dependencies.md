@@ -1,6 +1,6 @@
 # Зависимости и проверки
 
-Шаблон закрепляет опубликованный SDK `v0.0.0-20261203185230-acead0360e72`,
+Шаблон закрепляет опубликованный SDK `v0.0.0-20261204173707-03a397e5f62b`,
 совпадающий с проверенным pin gateway. Это промежуточный pseudo-version для
 разработки, не обещанный SemVer release готового boilerplate. SDK импортируется
 обычным Go tooling; local replace, соседние checkout и gateway imports отсутствуют.
@@ -9,7 +9,7 @@
 
 | Собранный модуль | Версия | Лицензия |
 |---|---|---|
-| github.com/solodyagin/outgate-sdk | v0.0.0-20261203185230-acead0360e72 | MIT |
+| github.com/solodyagin/outgate-sdk | v0.0.0-20261204173707-03a397e5f62b | MIT |
 | github.com/quic-go/quic-go | v0.65.0 | MIT |
 | github.com/quic-go/qpack | v0.6.0 | MIT |
 | golang.org/x/crypto | v0.59.0 | BSD-3-Clause |
@@ -31,8 +31,8 @@ compiled test inventory Linux/Windows amd64 и Go1.27.4, не аттестаци
 Уведомления о лицензиях сохранены в [third-party](third-party/); Go notice совпадает
 с ранее сохранённым notice той же версии в SDK. SQLite replay теперь входит в
 compiled inventory: Linux14 modules, Windows15, union16. Версии новых compiled
-modules взяты из того же pinned SDK graph, без обновления SDK или прежних
-версий. Для modernc SQLite/libc/memory сохранены также вложенные third-party
+modules сохраняют версии из прежнего SDK graph; обновлён только SDK pin,
+остальные module versions не менялись. Для modernc SQLite/libc/memory сохранены также вложенные third-party
 notices. Bootstrap использует SDK SQLite с explicit initialization и recovery
 barrier; произвольный ReplayStore interface по-прежнему не доказывает durability.
 
@@ -55,3 +55,9 @@ Govulncheck требует доступа к vulnerability database. На Window
 При обновлении SDK пересмотрите совместимость API, release status, graph,
 checksums, оба compiled inventories, лицензии и vulnerability scan. Новый pin
 не включает автоматически отсутствующий production bootstrap или issuer authority.
+
+SDK pin `03a397e` включает fixed-HTTPS JWKSLoader с refresh gate≥30s и bounded
+KeySnapshot TTL≤5min. В template обновлена только зависимость и inventory; issuer
+configuration, refresh scheduler и current incoming authorities ещё не подключены.
+Наличие API не открывает production/development CLI. SDK license text проверен
+против скачанного модуля; pseudo-version не объявляется SemVer release.
