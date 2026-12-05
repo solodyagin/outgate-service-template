@@ -89,3 +89,8 @@ Workflow запускает эту длительную проверку явн�
 Эта проверка не заменяет network signed gateway→reverse HTTP3 acceptance,
 power-loss/RSS/load и deployment ACL acceptance. Production CLI, authentic
 policy/revocation providers и trusted durable epoch bootstrap ещё не поставляются.
+
+Optional DeploymentAuthorities.RuntimeAuthority переносится в NewTunnel:
+SDK renewal binder устанавливается после owned replay store/namespace. Это
+позволяет [user revocation authority](user-revocations.md) подключать CheckUser
+без competing ReplayStore до bootstrap. Independent current Lookup обязателен.

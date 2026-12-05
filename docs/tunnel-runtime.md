@@ -73,3 +73,9 @@ issuer availability с независимым CheckSecurity, без auto-start �
 
 [Issuer file profile](issuer-profile.md) загружает protected deployment input в
 managed source; JWKS fetch и Run/Shutdown по-прежнему запускаются явно.
+
+[Durable user revocations](user-revocations.md) добавляет owned existing SQLite и
+SDK mTLS Synchronizer с admission/renewal binding. Optional RuntimeAuthority
+передаётся через deployment/replay bootstrap и связывается в NewTunnel после
+заполнения replay store/namespace. Independent current Lookup, Prepare, Authorize
+и CheckSecurity остаются обязательными; user source не открывает CLI.

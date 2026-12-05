@@ -69,3 +69,9 @@ SDK `2e5840a` также уточняет client cancellation fixture: серв�
 stream вместо гонки normal EOF с отменой. Production код SDK между `71d85ca` и
 `2e5840a` идентичен. SDK license text проверен против скачанного модуля;
 pseudo-version не объявляется SemVer release. Остальные module versions неизменны.
+
+Typed durable user revocation bootstrap использует revocation.SQLite и mTLS
+Synchronizer из того же SDK pin `2e5840a`. Module graph/checksums и Linux/Windows
+compiled inventories не менялись: SQLite и transport dependencies уже входили в
+binary. Bootstrap связывает per-user admission/renewal, не предоставляет полный
+production grant/policy/signing/credential или epoch authority.

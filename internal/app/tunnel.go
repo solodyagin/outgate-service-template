@@ -23,11 +23,14 @@ var (
 // or successful TLS handshake alone cannot grant readiness. Its returned lease
 // must be current and at most five seconds when the check completes.
 type TunnelConfig struct {
-	QUIC          client.QUICConfig
-	Incoming      delivery.HandlerConfig
-	CheckSecurity func(context.Context) (time.Time, error)
-	Interval      time.Duration // default1s; may only tighten
-	Timeout       time.Duration // default1s; may only tighten
+	QUIC     client.QUICConfig
+	Incoming delivery.HandlerConfig
+	// RuntimeAuthority is bound only after owned replay bootstrap supplies its store.
+	// Lookup remains a mandatory independent current authority provider.
+	RuntimeAuthority *delivery.RuntimeAuthorityConfig
+	CheckSecurity    func(context.Context) (time.Time, error)
+	Interval         time.Duration // default1s; may only tighten
+	Timeout          time.Duration // default1s; may only tighten
 }
 
 type tunnelClient interface {
@@ -59,6 +62,13 @@ func NewTunnel(c TunnelConfig) (*Tunnel, error) {
 	}
 	if c.CheckSecurity == nil || c.Interval <= 0 || c.Interval > time.Second || c.Timeout <= 0 || c.Timeout > time.Second || c.QUIC.Development || c.QUIC.Session.SecurityReady || !c.QUIC.Session.SecurityDeadline.IsZero() || !c.Incoming.NativeExpiry {
 		return nil, ErrTunnelConfig
+	}
+	if c.RuntimeAuthority != nil {
+		var err error
+		c.Incoming, err = delivery.BindRuntimeRenewal(c.Incoming, *c.RuntimeAuthority)
+		if err != nil {
+			return nil, ErrTunnelConfig
+		}
 	}
 	r := &Tunnel{check: c.CheckSecurity, interval: c.Interval, timeout: c.Timeout, done: make(chan struct{})}
 	sdk, err := client.New(client.Config{

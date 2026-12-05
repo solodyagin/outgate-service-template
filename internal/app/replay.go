@@ -65,7 +65,7 @@ func bindReplay(transport config.TransportSecurity, namespace string, store repl
 	q.Register.ReadinessCheckConfigured = true
 	q.Session.ReadinessCheck = store.Ready
 	check := replaySecurity(store, boundTrustSecurity(a.CheckSecurity, transport.ValidUntil))
-	return TunnelConfig{QUIC: q, Incoming: incoming, CheckSecurity: check}
+	return TunnelConfig{QUIC: q, Incoming: incoming, RuntimeAuthority: a.RuntimeAuthority, CheckSecurity: check}
 }
 
 func safeReplayError(ctx context.Context) error {

@@ -12,8 +12,9 @@ import (
 // registration, including current credentials, policy, key and revocation state.
 // Their stores remain borrowed until Tunnel.Run has actually returned.
 type DeploymentAuthorities struct {
-	Incoming      delivery.HandlerConfig
-	CheckSecurity func(context.Context) (time.Time, error)
+	Incoming         delivery.HandlerConfig
+	RuntimeAuthority *delivery.RuntimeAuthorityConfig
+	CheckSecurity    func(context.Context) (time.Time, error)
 }
 
 // BootstrapTunnel loads an operator-protected transport profile and creates the
@@ -28,7 +29,7 @@ func BootstrapTunnel(ctx context.Context, d config.Deployment, a DeploymentAutho
 	if err != nil {
 		return nil, err
 	}
-	return NewTunnel(TunnelConfig{QUIC: transport.QUIC, Incoming: a.Incoming, CheckSecurity: boundTrustSecurity(a.CheckSecurity, transport.ValidUntil)})
+	return NewTunnel(TunnelConfig{QUIC: transport.QUIC, Incoming: a.Incoming, RuntimeAuthority: a.RuntimeAuthority, CheckSecurity: boundTrustSecurity(a.CheckSecurity, transport.ValidUntil)})
 }
 
 func boundTrustSecurity(check func(context.Context) (time.Time, error), until time.Time) func(context.Context) (time.Time, error) {
