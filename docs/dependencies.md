@@ -1,6 +1,6 @@
 # Зависимости и проверки
 
-Шаблон закрепляет опубликованный SDK `v0.0.0-20261204181001-6a24e9cb3b7e`,
+Шаблон закрепляет опубликованный SDK `v0.0.0-20261205180437-2e5840a37762`,
 совпадающий с проверенным pin gateway. Это промежуточный pseudo-version для
 разработки, не обещанный SemVer release готового boilerplate. SDK импортируется
 обычным Go tooling; local replace, соседние checkout и gateway imports отсутствуют.
@@ -9,7 +9,7 @@
 
 | Собранный модуль | Версия | Лицензия |
 |---|---|---|
-| github.com/solodyagin/outgate-sdk | v0.0.0-20261204181001-6a24e9cb3b7e | MIT |
+| github.com/solodyagin/outgate-sdk | v0.0.0-20261205180437-2e5840a37762 | MIT |
 | github.com/quic-go/quic-go | v0.65.0 | MIT |
 | github.com/quic-go/qpack | v0.6.0 | MIT |
 | golang.org/x/crypto | v0.59.0 | BSD-3-Clause |
@@ -56,13 +56,16 @@ Govulncheck требует доступа к vulnerability database. На Window
 checksums, оба compiled inventories, лицензии и vulnerability scan. Новый pin
 не включает автоматически отсутствующий production bootstrap или issuer authority.
 
-SDK pin `03a397e` включает fixed-HTTPS JWKSLoader с refresh gate≥30s и bounded
-KeySnapshot TTL≤5min. В template обновлена только зависимость и inventory; issuer
-configuration, refresh scheduler и current incoming authorities ещё не подключены.
-Наличие API не открывает production/development CLI. SDK license text проверен
-против скачанного модуля; pseudo-version не объявляется SemVer release.
-
-SDK pin `6a24e9c` включает managed Issuer runtime; typed
+SDK pin `2e5840a` включает fixed-HTTPS JWKSLoader с shared refresh gate≥30s,
+KeySnapshot TTL≤5min и managed Issuer runtime. Typed/file
 [IssuerAuthority](issuer-authority.md) связывает его с incoming verifier/security
-gate и explicit owned Run/Shutdown. Generic production issuer file profile и
-context-aware unknown-kid incoming adapter остаются следующей работой.
+gate и explicit owned Run/Shutdown. Context-aware incoming adapter из `71d85ca`
+явно подключён через delivery.Config.Issuer: он использует bounded admission
+context после HMAC/expected binding и повторяет local проверку после issuer I/O.
+Verify остаётся без I/O. Полные authority providers и production launcher
+остаются следующей работой; production/development CLI закрыты.
+
+SDK `2e5840a` также уточняет client cancellation fixture: сервер явно abort-ит
+stream вместо гонки normal EOF с отменой. Production код SDK между `71d85ca` и
+`2e5840a` идентичен. SDK license text проверен против скачанного модуля;
+pseudo-version не объявляется SemVer release. Остальные module versions неизменны.

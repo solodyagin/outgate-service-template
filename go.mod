@@ -2,7 +2,7 @@ module github.com/solodyagin/outgate-service-template
 
 go 1.27.4
 
-require github.com/solodyagin/outgate-sdk v0.0.0-20261204181001-6a24e9cb3b7e
+require github.com/solodyagin/outgate-sdk v0.0.0-20261205180437-2e5840a37762
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect

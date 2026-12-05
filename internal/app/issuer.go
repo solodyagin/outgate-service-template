@@ -36,7 +36,7 @@ func NewIssuerAuthority(c delegation.IssuerConfig, headers map[string]string) (*
 	if err != nil {
 		return nil, ErrTunnelConfig
 	}
-	verifier, err := delivery.New(delivery.Config{Leg: httpsig.Gateway, JWT: issuer.Verifier(), AttributeHeaders: headers})
+	verifier, err := delivery.New(delivery.Config{Leg: httpsig.Gateway, Issuer: issuer, AttributeHeaders: headers})
 	if err != nil {
 		_ = issuer.Shutdown(context.Background())
 		return nil, ErrTunnelConfig

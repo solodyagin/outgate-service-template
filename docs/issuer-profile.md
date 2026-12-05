@@ -73,5 +73,7 @@ Tests покрывают strict parser/bounds, snapshot ownership, relative CA, 
 loads, example contract, real file→HTTPS JWKS→HMAC/JWT incoming identity и file CA
 expiry gate. Fuzz target: FuzzIssuerProfile. Нативный ACL/reload deployment acceptance,
 production CLI, настоящие current policy/revocation/epoch authority и signed
-reverse HTTP3 dispatch остаются следующей работой. Incoming Verify пока local,
-без context-aware unknown-kid network adapter.
+reverse HTTP3 dispatch остаются следующей работой. Incoming Verify остаётся local-only; handler использует explicit context-aware
+unknown-kid adapter (см. [typed authority](issuer-authority.md)), разделяющий
+source gate с periodic/manual refresh. File profile test проверяет real rotation
+после production30s gate и cancellation без source fetch.

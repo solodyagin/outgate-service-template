@@ -32,10 +32,15 @@ func TestFileIssuerAuthorityBindingsSignedIncomingAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
+	var rotate atomic.Bool
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		kid := "key"
+		if rotate.Load() {
+			kid = "rotated"
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{map[string]any{"kty": "RSA", "kid": "key", "n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": "AQAB"}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{map[string]any{"kty": "RSA", "kid": kid, "n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": "AQAB"}}})
 	}))
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	server.StartTLS()
@@ -73,6 +78,7 @@ func TestFileIssuerAuthorityBindingsSignedIncomingAndLifecycle(t *testing.T) {
 	if _, err := bound.CheckSecurity(t.Context()); err == nil || checked.Load() != 0 {
 		t.Fatal("unloaded issuer ready")
 	}
+	loadedAt := time.Now()
 	if err := source.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +111,52 @@ func TestFileIssuerAuthorityBindingsSignedIncomingAndLifecycle(t *testing.T) {
 	}
 	if id, ok := verified.Identity(); !ok || id.SessionID != "sid-1" {
 		t.Fatal("verified identity missing")
+	}
+	// Exercise the published SDK context adapter through the file-backed binding.
+	// Keep the real shared 30s gate; no private loader seams or local replace.
+	rotate.Store(true)
+	message = base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"outgate-delegation+jwt","kid":"rotated"}`)) + "." + base64.RawURLEncoding.EncodeToString(fields)
+	digest = sha256.Sum256([]byte(message))
+	sig, err = rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated := request
+	rotated.Headers = append([]v1.Header(nil), request.Headers[:len(request.Headers)-2]...)
+	for n, header := range rotated.Headers {
+		if header[0] == "x-outgate-user-assertion" {
+			rotated.Headers[n][1] = message + "." + base64.RawURLEncoding.EncodeToString(sig)
+		}
+	}
+	signature, err = profile.Sign(rotated, hmac.ID, hmac.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated.Headers = append(rotated.Headers, v1.Header{"signature-input", signature.SignatureInput}, v1.Header{"signature", signature.Signature})
+	if _, err := bound.Incoming.Verifier.VerifyContext(t.Context(), rotated, hmac, binding); err == nil || calls.Load() != 1 {
+		t.Fatal("shared gate bypassed")
+	}
+	timer := time.NewTimer(time.Until(loadedAt.Add(31 * time.Second)))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
+	if _, err := bound.Incoming.Verifier.Verify(rotated, hmac, binding, time.Now()); err == nil || calls.Load() != 1 {
+		t.Fatal("local verifier fetched keys")
+	}
+	canceled, stop := context.WithCancel(t.Context())
+	stop()
+	if _, err := bound.Incoming.Verifier.VerifyContext(canceled, rotated, hmac, binding); err == nil || calls.Load() != 1 {
+		t.Fatal("canceled verification fetched keys")
+	}
+	verified, err = bound.Incoming.Verifier.VerifyContext(t.Context(), rotated, hmac, binding)
+	if err != nil || calls.Load() != 2 {
+		t.Fatal("file binding did not enable bounded rotation", err)
+	}
+	if id, ok := verified.Identity(); !ok || id.KeyID != "rotated" {
+		t.Fatal("rotated identity missing")
 	}
 	if _, err := source.Bind(bound); !errors.Is(err, ErrTunnelConfig) {
 		t.Fatal("verifier override accepted")
@@ -149,8 +201,8 @@ func TestFileIssuerAuthorityBindingsSignedIncomingAndLifecycle(t *testing.T) {
 	if _, err := bound.Incoming.Verifier.Verify(request, hmac, binding, time.Now()); err == nil {
 		t.Fatal("borrowed incoming verifier survived source shutdown")
 	}
-	if calls.Load() != 1 {
-		t.Fatal("local incoming verification fetched keys")
+	if calls.Load() != 2 {
+		t.Fatal("unexpected incoming source fetches")
 	}
 }
 

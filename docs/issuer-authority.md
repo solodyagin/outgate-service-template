@@ -30,8 +30,12 @@ Actual SDK lifecycle не заменяется вторым scheduler или ret
 Prepare по-прежнему должен проверять mTLS/grant/session и выбирать текущий HMAC
 key; Authorize/CheckSecurity — current policy/credential/user/issuer-key revocations.
 Все replay/recovery gates сохраняются. Issuer keys сами по себе не подтверждают
-эти authority. Incoming verifier выполняет local JWT verification; context-aware
-unknown-kid network adapter этим binding пока не включён.
+эти authority. Incoming verifier явно получает `delivery.Config.Issuer`: recipient handler
+использует `VerifyContext` со своим admission context≤5s/parent/certificate bound.
+HMAC/expected binding предшествуют bounded unknown-kid refresh с общим gate≥30s;
+после issuer I/O вся доставка повторно проверяется локально с текущим временем.
+Обычный `Verify` остаётся без I/O. Initial/expired cache не восстанавливается
+business request; context cancel/expiry и source shutdown остаются fail closed.
 
 Тесты real HTTPS→managed issuer→HMAC/JWT signed incoming verifier проверяют
 проверенную identity, initial unready, сохранение replay/caller config, отказ на
