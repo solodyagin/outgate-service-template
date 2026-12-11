@@ -1,8 +1,8 @@
 module github.com/solodyagin/outgate-service-template
 
-go 1.27.4
+go 1.27.5
 
-require github.com/solodyagin/outgate-sdk v0.0.0-20261205180437-2e5840a37762
+require github.com/solodyagin/outgate-sdk v0.0.0-20261211195410-1a995fa5889e
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
@@ -12,8 +12,8 @@ require (
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.65.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
-	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	modernc.org/libc v1.80.1 // indirect

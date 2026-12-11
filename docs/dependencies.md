@@ -1,7 +1,8 @@
 # Зависимости и проверки
 
-Шаблон закрепляет опубликованный SDK `v0.0.0-20261205180437-2e5840a37762`,
-совпадающий с проверенным pin gateway. Это промежуточный pseudo-version для
+Шаблон закрепляет опубликованный SDK `v0.0.0-20261211195410-1a995fa5889e`,
+с incoming credential authority из `dcc8264` и security baseline `1a995fa`.
+Gateway закрепляет ту же revision; module graphs независимы. Это промежуточный pseudo-version для
 разработки, не обещанный SemVer release готового boilerplate. SDK импортируется
 обычным Go tooling; local replace, соседние checkout и gateway imports отсутствуют.
 Самостоятельный local HTTP runtime остаётся stdlib-кодом, но общий binary/module
@@ -9,11 +10,11 @@
 
 | Собранный модуль | Версия | Лицензия |
 |---|---|---|
-| github.com/solodyagin/outgate-sdk | v0.0.0-20261205180437-2e5840a37762 | MIT |
+| github.com/solodyagin/outgate-sdk | v0.0.0-20261211195410-1a995fa5889e | MIT |
 | github.com/quic-go/quic-go | v0.65.0 | MIT |
 | github.com/quic-go/qpack | v0.6.0 | MIT |
-| golang.org/x/crypto | v0.59.0 | BSD-3-Clause |
-| golang.org/x/net | v0.63.0 | BSD-3-Clause |
+| golang.org/x/crypto | v0.60.0 | BSD-3-Clause |
+| golang.org/x/net | v0.64.0 | BSD-3-Clause |
 | golang.org/x/sys | v0.50.0 | BSD-3-Clause |
 | golang.org/x/text | v0.44.0 | BSD-3-Clause |
 | github.com/dustin/go-humanize | v1.1.0 | MIT |
@@ -27,7 +28,7 @@
 | modernc.org/sqlite | v1.62.0 | BSD-3-Clause |
 
 Версии и checksums закреплены в go.mod/go.sum. [SBOM](sbom.cdx.json) описывает
-compiled test inventory Linux/Windows amd64 и Go1.27.4, не аттестацию release binary.
+compiled test inventory Linux/Windows amd64 и Go1.27.5, не аттестацию release binary.
 Уведомления о лицензиях сохранены в [third-party](third-party/); Go notice совпадает
 с ранее сохранённым notice той же версии в SDK. SQLite replay теперь входит в
 compiled inventory: Linux14 modules, Windows15, union16. Версии новых compiled
@@ -75,3 +76,15 @@ Synchronizer из того же SDK pin `2e5840a`. Module graph/checksums и Lin
 compiled inventories не менялись: SQLite и transport dependencies уже входили в
 binary. Bootstrap связывает per-user admission/renewal, не предоставляет полный
 production grant/policy/signing/credential или epoch authority.
+
+SDK pin включает возможности `dcc8264`: отдельный permanent CredentialSQLite, fixed-HTTPS
+CredentialSynchronizer≤2s и incoming admission/renewal CredentialAuthorityState
+binder. Template связывает owned source с существующим real Lookup и CheckUser,
+сохраняя replay bootstrap. SDK MIT notice сравнен со скачанным модулем. Новый pin не включает launcher или готовый policy/role provider.
+
+Обновление безопасности от 2026-12-11: Go 1.27.5 и x/net v0.64.0 заменяют
+уязвимые Go 1.27.4 и x/net v0.63.0. Исправленные версии подтверждены
+[Go vulnerability DB (GO-2026-7052)](https://vuln.go.dev/ID/GO-2026-7052.json).
+Стандартная библиотека обновлена вместе с компилятором, SBOM и уведомлением
+о лицензии. Требования x/net также повышают x/crypto до v0.60.0; прочие версии
+сохранены. Wire- и SQL-контракты этим обновлением не меняются.

@@ -96,3 +96,9 @@ timeout с retained cleanup owner. Полный production grant/policy/signing/
 bootstrap, issuer publication health/recovery evidence, user source file profile,
 CLI, native OS ACL и signed gateway→reverse HTTP3→template acceptance остаются
 следующей работой. Наличие user snapshot не открывает production CLI.
+
+При совместном использовании с [credential source](credential-revocations.md)
+сначала вызовите UserRevocations.Bind(authorities, runtime), затем
+CredentialRevocations.Bind(bound). Credential binder копирует RuntimeAuthority,
+сохраняет CheckUser/Lookup и устанавливает отдельный credential checker; user
+health/authorization и credential targets не заменяют друг друга.
