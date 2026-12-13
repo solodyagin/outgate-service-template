@@ -12,9 +12,10 @@ import (
 // registration, including current credentials, policy, key and revocation state.
 // Their stores remain borrowed until Tunnel.Run has actually returned.
 type DeploymentAuthorities struct {
-	Incoming         delivery.HandlerConfig
-	RuntimeAuthority *delivery.RuntimeAuthorityConfig
-	CheckSecurity    func(context.Context) (time.Time, error)
+	tunnelCredentials *tunnelCredentials
+	Incoming          delivery.HandlerConfig
+	RuntimeAuthority  *delivery.RuntimeAuthorityConfig
+	CheckSecurity     func(context.Context) (time.Time, error)
 }
 
 // BootstrapTunnel loads an operator-protected transport profile and creates the
@@ -25,7 +26,7 @@ func BootstrapTunnel(ctx context.Context, d config.Deployment, a DeploymentAutho
 	if ctx == nil || a.CheckSecurity == nil || !a.Incoming.NativeExpiry {
 		return nil, ErrTunnelConfig
 	}
-	transport, err := config.LoadTransportSecurity(ctx, d)
+	transport, err := a.loadTransport(ctx, d)
 	if err != nil {
 		return nil, err
 	}
@@ -49,4 +50,15 @@ func boundTrustSecurity(check func(context.Context) (time.Time, error), until ti
 		}
 		return lease, nil
 	}
+}
+
+func (a DeploymentAuthorities) loadTransport(ctx context.Context, d config.Deployment) (config.TransportSecurity, error) {
+	transport, err := config.LoadTransportSecurity(ctx, d)
+	if err != nil {
+		return config.TransportSecurity{}, err
+	}
+	if err = a.bindQUIC(&transport.QUIC); err != nil {
+		return config.TransportSecurity{}, err
+	}
+	return transport, nil
 }

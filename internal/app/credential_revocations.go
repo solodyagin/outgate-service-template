@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/solodyagin/outgate-sdk/client"
 	"github.com/solodyagin/outgate-sdk/delivery"
 	"github.com/solodyagin/outgate-sdk/httpsig"
 	"github.com/solodyagin/outgate-sdk/revocation"
@@ -30,6 +32,8 @@ type credentialRevocationSync interface {
 // neither a network response nor this bootstrap initializes/recreates state.
 // Bound handlers/tunnels must be stopped/joined before disposing this authority.
 type CredentialRevocations struct {
+	recipient        string
+	owners           []string
 	store            credentialRevocationStore
 	source           credentialRevocationSync
 	hard             time.Time
@@ -72,7 +76,7 @@ func OpenCredentialRevocations(ctx context.Context, c revocation.CredentialSQLit
 	if leaf.NotAfter.Before(hard) {
 		hard = leaf.NotAfter
 	}
-	return &CredentialRevocations{store: store, source: source, hard: hard, done: make(chan struct{})}, nil
+	return &CredentialRevocations{recipient: c.ServiceID, owners: slices.Clone(c.Owners), store: store, source: source, hard: hard, done: make(chan struct{})}, nil
 }
 
 func credentialRevocationContext(ctx context.Context) bool {
@@ -226,7 +230,7 @@ func (s *CredentialRevocations) Shutdown(ctx context.Context) error {
 // Apply user binding first if needed. Owned replay/bootstrap still binds renewal
 // only in NewTunnel; no credential/policy authority is fabricated by this helper.
 func (s *CredentialRevocations) Bind(a DeploymentAuthorities) (DeploymentAuthorities, error) {
-	if s == nil || s.store == nil || s.source == nil || a.RuntimeAuthority == nil || a.RuntimeAuthority.Lookup == nil || a.RuntimeAuthority.CheckCredential != nil || a.CheckSecurity == nil || a.Incoming.Prepare == nil || a.Incoming.Authorize == nil || !a.Incoming.NativeExpiry || a.Incoming.Renewal == nil || a.Incoming.BindRenewal != nil {
+	if a.tunnelCredentials != nil || s == nil || s.store == nil || s.source == nil || a.RuntimeAuthority == nil || a.RuntimeAuthority.Lookup == nil || a.RuntimeAuthority.CheckCredential != nil || a.CheckSecurity == nil || a.Incoming.Prepare == nil || a.Incoming.Authorize == nil || !a.Incoming.NativeExpiry || a.Incoming.Renewal == nil || a.Incoming.BindRenewal != nil {
 		return DeploymentAuthorities{}, ErrTunnelConfig
 	}
 	runtime := *a.RuntimeAuthority
@@ -287,4 +291,44 @@ func (s *CredentialRevocations) Bind(a DeploymentAuthorities) (DeploymentAuthori
 		return until, nil
 	}
 	return a, nil
+}
+
+// BindTunnel combines Bind with registration and ongoing QUIC checks against
+// this same source. gatewayOwner is the provisioned identity of the verified
+// transport endpoint, independent of the incoming HMAC key owner.
+func (s *CredentialRevocations) BindTunnel(a DeploymentAuthorities, gatewayOwner string) (DeploymentAuthorities, error) {
+	if !s.usable(context.Background()) || s.recipient == "" || !slices.Contains(s.owners, gatewayOwner) {
+		return DeploymentAuthorities{}, ErrTunnelConfig
+	}
+	bound, err := s.Bind(a)
+	if err != nil {
+		return DeploymentAuthorities{}, err
+	}
+	bound.tunnelCredentials = &tunnelCredentials{source: s, gatewayOwner: gatewayOwner}
+	return bound, nil
+}
+
+type tunnelCredentials struct {
+	source       *CredentialRevocations
+	gatewayOwner string
+}
+
+// bindQUIC is applied after parsing the transport profile and before any
+// replay DB is opened. No profile can replace the selected authority.
+func (a DeploymentAuthorities) bindQUIC(q *client.QUICConfig) error {
+	if q == nil || q.CredentialRevocations != nil {
+		return ErrTunnelConfig
+	}
+	binding := a.tunnelCredentials
+	if binding == nil {
+		return nil
+	}
+	if q.Register.ServiceID != binding.source.recipient || q.Development || a.RuntimeAuthority == nil || a.RuntimeAuthority.CheckCredential == nil {
+		return ErrTunnelConfig
+	}
+	q.CredentialRevocations = &client.QUICCredentialRevocations{
+		GatewayOwner:    binding.gatewayOwner,
+		CheckCredential: binding.source.CheckCredentialFreshness,
+	}
+	return nil
 }

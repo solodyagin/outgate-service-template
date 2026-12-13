@@ -63,7 +63,7 @@ bound, err := users.Bind(authorities, runtime) // runtime.Lookup — real provid
 if err != nil {
     return err
 }
-bound, err = credentials.Bind(bound)
+bound, err = credentials.BindTunnel(bound, gatewayOwner)
 if err != nil {
     return err
 }
@@ -94,8 +94,25 @@ deferred replay binding и context/health fences проверяются отде
 policy/role evidence в тестах explicit fixture; полноценный production provider
 этим helper не реализован.
 
-CheckSecurity остаётся обязан проверить relevant credentials **регистрации** и
-остальные security dependencies: Health его не заменяет. Outgoing HTTPS,
-QUIC registration/security renewal target wiring и полная all-path≤5s acceptance
-остаются отдельной работой. Production/development tunnel CLI по-прежнему
-закрыты; это typed composition API, не новый env/file launcher profile.
+## Регистрация QUIC
+
+Используйте `credentials.BindTunnel(authorities, gatewayOwner)` вместо
+`credentials.Bind(authorities)`, чтобы одна и та же база защищала регистрацию,
+активный туннель и входящие запросы. Передайте из доверенной конфигурации
+идентификатор владельца TLS-сертификата шлюза для данного endpoint. Он должен
+входить в фильтр Owners и может отличаться от владельца HMAC. Оба варианта
+bootstrap сверяют service ID регистрации с получателем снимка до открытия replay
+DB и запрещают заменять настроенный источник. Обычный Bind сохраняет только
+проверки входящих запросов и доступности источника.
+
+После mTLS, до отправки grant, SDK проверяет SPKI и серийные номера обоих
+сертификатов, публичный grant ID и отзывы владельцев. Проверки продолжаются
+при ожидании ACK, во время восстановления replay и до закрытия сессии.
+CheckSecurity по-прежнему обязан подтверждать действительность grant,
+политику, состояние ключей и прочие независимые условия готовности.
+
+Тесты с файловым манифестом, HTTPS-синхронизацией, SQLite и QUIC проверяют
+отключение при отзыве сертификата шлюза и grant регистрации за ≤5s при
+доступном источнике. Gateway admission в этих тестах синтетический.
+Исходящие HTTPS-вызовы и сквозная приёмка остаются отдельной работой.
+Production/development tunnel CLI закрыты.

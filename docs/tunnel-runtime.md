@@ -11,6 +11,10 @@ bootstrap для security authorities здесь нет. [Deployment config API]
 transport profile/CA и создаёт SDK manifest provider; actual authorities остаются
 обязательными внешними integration inputs.
 
+Для проверок отзывов при регистрации и на активном соединении используйте
+[CredentialRevocations.BindTunnel](credential-revocations.md) до вызова
+BootstrapTunnel или BootstrapSQLiteTunnel.
+
 ## Что передать
 
 - Подготовленный production `client.QUICConfig`: точная регистрация, CA,

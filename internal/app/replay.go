@@ -41,7 +41,7 @@ func BootstrapSQLiteTunnel(ctx context.Context, d config.Deployment, c replay.SQ
 	if ctx == nil || a.CheckSecurity == nil || !a.Incoming.NativeExpiry || a.Incoming.ReplayStore != nil || a.Incoming.ReplayNamespace != "" {
 		return nil, ErrTunnelConfig
 	}
-	transport, err := config.LoadTransportSecurity(ctx, d)
+	transport, err := a.loadTransport(ctx, d)
 	if err != nil {
 		return nil, err
 	}
