@@ -49,7 +49,7 @@ func BootstrapSQLiteTunnel(ctx context.Context, d config.Deployment, c replay.SQ
 	if err != nil {
 		return nil, safeReplayError(ctx)
 	}
-	tunnel, err := NewTunnel(bindReplay(transport, c.Namespace, store, a))
+	tunnel, err := a.newDeploymentTunnel(d.ServiceGatewayURL(), bindReplay(transport, c.Namespace, store, a))
 	if err != nil {
 		_ = store.Close()
 		return nil, err

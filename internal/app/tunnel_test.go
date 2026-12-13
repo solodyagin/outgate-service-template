@@ -84,20 +84,28 @@ func (c *lifecycleClient) Status() client.ClientStatus {
 	defer c.mu.Unlock()
 	return c.state
 }
-func (c *lifecycleClient) SetSecurity(ready bool, until time.Time) error {
+func (c *lifecycleClient) BeginSecurityRenewal() func(bool, time.Time) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.running {
-		return client.ErrClientNotReady
+	attached := c.running
+	c.mu.Unlock()
+	return func(ready bool, until time.Time) error {
+		if !attached {
+			return client.ErrClientNotReady
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if !c.running {
+			return client.ErrClientNotReady
+		}
+		if c.state.State == sessionstate.Closed {
+			return client.ErrClientClosed
+		}
+		if ready {
+			c.state.State = sessionstate.Ready
+			c.updates <- until
+		}
+		return nil
 	}
-	if c.state.State == sessionstate.Closed {
-		return client.ErrClientClosed
-	}
-	if ready {
-		c.state.State = sessionstate.Ready
-		c.updates <- until
-	}
-	return nil
 }
 func (c *lifecycleClient) WaitReady(ctx context.Context) error {
 	select {

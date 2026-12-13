@@ -74,7 +74,7 @@ func TestCredentialTunnelBinding(t *testing.T) {
 }
 
 // Use the production transport loader, including the credential manifest.
-func credentialDeployment(t *testing.T, f *credentialSourceFixture, address string) (config.Deployment, []byte) {
+func credentialDeployment(t *testing.T, f *credentialSourceFixture, address, origin string) (config.Deployment, []byte) {
 	t.Helper()
 	root := t.TempDir()
 	write := func(name string, data []byte) { userMust(t, os.WriteFile(filepath.Join(root, name), data, 0600)) }
@@ -90,7 +90,7 @@ func credentialDeployment(t *testing.T, f *credentialSourceFixture, address stri
 	b, err := json.Marshal(map[string]string{"profile": "outgate-template-transport-v1", "mode": "production", "server_name": "127.0.0.1", "trust_domain": "test.example", "server_ca_file": "root.pem", "service_ca_file": "root.pem", "credential_root": ".", "credential_manifest": "manifest.json"})
 	userMust(t, err)
 	write("transport.json", b)
-	env := map[string]string{"OUTGATE_GATEWAY_ADDR": address, "OUTGATE_SERVICE_GATEWAY_URL": "https://127.0.0.1", "OUTGATE_SERVICE_ID": "reports", "OUTGATE_INSTANCE_ID": "reports-1", "OUTGATE_SERVICE_VERSION": "1.0.0", "OUTGATE_TRANSPORT": "quic", "OUTGATE_SERVICE_PATHS": "/reports", "OUTGATE_SECURITY_CONFIG": filepath.Join(root, "transport.json")}
+	env := map[string]string{"OUTGATE_GATEWAY_ADDR": address, "OUTGATE_SERVICE_GATEWAY_URL": origin, "OUTGATE_SERVICE_ID": "reports", "OUTGATE_INSTANCE_ID": "reports-1", "OUTGATE_SERVICE_VERSION": "1.0.0", "OUTGATE_TRANSPORT": "quic", "OUTGATE_SERVICE_PATHS": "/reports", "OUTGATE_SECURITY_CONFIG": filepath.Join(root, "transport.json")}
 	d, err := config.LoadDeployment(func(k string) string { return env[k] })
 	userMust(t, err)
 	return d, grant
@@ -109,7 +109,7 @@ func TestCredentialTunnelNativeRevocation(t *testing.T) {
 			listener, err := quic.ListenAddr("127.0.0.1:0", &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{f.serverCertificate}, ClientCAs: f.roots, ClientAuth: tls.RequireAndVerifyClientCert, NextProtos: []string{v1.QUICALPN}}, nil)
 			userMust(t, err)
 			defer listener.Close()
-			d, grant := credentialDeployment(t, f, listener.Addr().String())
+			d, grant := credentialDeployment(t, f, listener.Addr().String(), "https://127.0.0.1")
 			_, replayConfig, a := sqliteFixture(t)
 			a, err = s.BindTunnel(tunnelAuthorities(t, a), "gateway")
 			userMust(t, err)
@@ -133,20 +133,7 @@ func TestCredentialTunnelNativeRevocation(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- tunnel.Run(ctx) }()
 			defer tunnel.Close(ctx)
-			conn, err := listener.Accept(ctx)
-			userMust(t, err)
-			carrier, err := quiccontrol.Accept(ctx, conn, quiccontrol.Options{}, func(_ context.Context, peer tls.ConnectionState, credential []byte, r v1.Register) (v1.RegisterAck, error) {
-				if len(peer.VerifiedChains) == 0 || !bytes.Equal(credential, grant) || r.ServiceID != "reports" || r.ReadinessCheckConfigured != owned {
-					return v1.RegisterAck{}, ErrTunnelConfig
-				}
-				expiry := time.Now().Add(10 * time.Minute).Unix()
-				return v1.RegisterAck{Type: "register_ack", ProtocolVersion: 1, ProtocolMinor: r.ProtocolMinor, Capabilities: r.Capabilities, RequiredCapabilities: r.RequiredCapabilities, SessionID: "AAECAwQFBgcICQoLDA0ODw", RouteRevision: 1, Paths: []v1.RegisterAckPath{{Path: "/reports", State: "active"}},
-					Limits:               v1.RegisterAckLimits{MaxControlBytes: 65536, MaxChunkBytes: 32768, InitialWindowBytes: 65536, MaxHeaderBytes: 32768, MaxRawURIBytes: 8192, MaxInflight: 10, BufferBytes: 16777216},
-					Timeouts:             v1.RegisterAckTimeouts{RegisterMS: 10000, WriteMS: 10000, CancelAckMS: 10000, StatusIntervalMS: 5000, StatusStaleMS: 15000, DrainMS: 30000},
-					Readiness:            v1.RegisterAckReadiness{Required: owned, IntervalMS: 5000, TimeoutMS: 2000, FailureThreshold: 3, SuccessThreshold: 2, StaleAfterMS: 15000},
-					CredentialGeneration: r.CredentialGeneration, CredentialExpiresAt: &expiry, ReadyNotBefore: time.Now().Add(-time.Second).Unix()}, nil
-			})
-			userMust(t, err)
+			conn, carrier := acceptCredentialTunnel(t, ctx, listener, grant, owned)
 			defer carrier.Close()
 			if !owned {
 				userMust(t, tunnel.WaitReady(ctx))
@@ -183,4 +170,23 @@ func TestCredentialTunnelNativeRevocation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func acceptCredentialTunnel(t *testing.T, ctx context.Context, listener *quic.Listener, grant []byte, owned bool) (*quic.Conn, *quiccontrol.Carrier) {
+	t.Helper()
+	conn, err := listener.Accept(ctx)
+	userMust(t, err)
+	carrier, err := quiccontrol.Accept(ctx, conn, quiccontrol.Options{}, func(_ context.Context, peer tls.ConnectionState, credential []byte, r v1.Register) (v1.RegisterAck, error) {
+		if len(peer.VerifiedChains) == 0 || !bytes.Equal(credential, grant) || r.ServiceID != "reports" || r.ReadinessCheckConfigured != owned {
+			return v1.RegisterAck{}, ErrTunnelConfig
+		}
+		expiry := time.Now().Add(10 * time.Minute).Unix()
+		return v1.RegisterAck{Type: "register_ack", ProtocolVersion: 1, ProtocolMinor: r.ProtocolMinor, Capabilities: r.Capabilities, RequiredCapabilities: r.RequiredCapabilities, SessionID: "AAECAwQFBgcICQoLDA0ODw", RouteRevision: 1, Paths: []v1.RegisterAckPath{{Path: "/reports", State: "active"}},
+			Limits:               v1.RegisterAckLimits{MaxControlBytes: 65536, MaxChunkBytes: 32768, InitialWindowBytes: 65536, MaxHeaderBytes: 32768, MaxRawURIBytes: 8192, MaxInflight: 10, BufferBytes: 16777216},
+			Timeouts:             v1.RegisterAckTimeouts{RegisterMS: 10000, WriteMS: 10000, CancelAckMS: 10000, StatusIntervalMS: 5000, StatusStaleMS: 15000, DrainMS: 30000},
+			Readiness:            v1.RegisterAckReadiness{Required: owned, IntervalMS: 5000, TimeoutMS: 2000, FailureThreshold: 3, SuccessThreshold: 2, StaleAfterMS: 15000},
+			CredentialGeneration: r.CredentialGeneration, CredentialExpiresAt: &expiry, ReadyNotBefore: time.Now().Add(-time.Second).Unix()}, nil
+	})
+	userMust(t, err)
+	return conn, carrier
 }

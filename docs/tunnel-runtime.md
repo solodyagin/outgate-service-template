@@ -15,6 +15,9 @@ transport profile/CA и создаёт SDK manifest provider; actual authorities
 [CredentialRevocations.BindTunnel](credential-revocations.md) до вызова
 BootstrapTunnel или BootstrapSQLiteTunnel.
 
+[Исходящие HTTPS-вызовы](outgoing-https.md) используют тот же SDK client и
+отдельную проверку ключа отправителя.
+
 ## Что передать
 
 - Подготовленный production `client.QUICConfig`: точная регистрация, CA,
@@ -59,6 +62,12 @@ runtime сохраняет владельца, а не объявляет capaci
 SDK сам управляет transport reconnect; runtime не повторяет business requests.
 Graceful drain не продлевает права или lease. Сам SDK входящий middleware,
 текущая per-request авторизация и replay commit сохраняют свои ограничения.
+
+Перед каждой проверкой observer получает одноразовый BeginSecurityRenewal
+для текущей сессии. Проверка, начатая до подключения или смены сессии,
+не открывает доступ на новой сессии. Только свежий результат продлевает
+активные HTTPS-вызовы того же поколения. Сроки сертификатов, grant,
+SetSecurity и завершения работы по-прежнему ограничивают сессию.
 
 ## Границы проверки
 

@@ -40,7 +40,7 @@ max concurrent requests128. Readiness callback flag=false, credential generation
 
 [Transport bootstrap](transport-security.md) теперь передаёт `GatewayAddress()` и `Register()` в
 QUIC config. `ServiceGatewayURL()` остаётся отдельной настройкой для SDK
-ServiceHTTPClient. Transport bootstrap читает explicit CA и создаёт lazy SDK
+[ServiceHTTPClient](outgoing-https.md). Transport bootstrap читает explicit CA и создаёт lazy SDK
 credentials provider; signing keys, реальные policy/revocation authorities и
 durable replay/recovery state пока передаются извне. Сам env API не открывает
 security reference; operator ACL и protected reload остаются отдельной работой.

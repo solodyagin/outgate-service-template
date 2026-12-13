@@ -23,6 +23,7 @@ var (
 // or successful TLS handshake alone cannot grant readiness. Its returned lease
 // must be current and at most five seconds when the check completes.
 type TunnelConfig struct {
+	outgoing *client.ServiceHTTPConfig
 	QUIC     client.QUICConfig
 	Incoming delivery.HandlerConfig
 	// RuntimeAuthority is bound only after owned replay bootstrap supplies its store.
@@ -38,7 +39,7 @@ type tunnelClient interface {
 	Close(context.Context) error
 	WaitReady(context.Context) error
 	Status() client.ClientStatus
-	SetSecurity(bool, time.Time) error
+	BeginSecurityRenewal() func(bool, time.Time) error
 	Revoke()
 }
 
@@ -46,6 +47,7 @@ type tunnelClient interface {
 // stores remain borrowed: join Run before disposing them, even if Close times out.
 // Construction performs no I/O. It does not enable a CLI mode or issue credentials.
 type Tunnel struct {
+	outgoing          *outgoingClient
 	sdk               tunnelClient
 	check             func(context.Context) (time.Time, error)
 	interval, timeout time.Duration
@@ -73,6 +75,7 @@ func NewTunnel(c TunnelConfig) (*Tunnel, error) {
 	r := &Tunnel{check: c.CheckSecurity, interval: c.Interval, timeout: c.Timeout, done: make(chan struct{})}
 	sdk, err := client.New(client.Config{
 		QUIC:             &c.QUIC,
+		ServiceHTTP:      c.outgoing,
 		IncomingDelivery: &c.Incoming,
 		Handler: handlers.New(func() bool {
 			return r.sdk.Status().State == sessionstate.Ready
@@ -82,6 +85,9 @@ func NewTunnel(c TunnelConfig) (*Tunnel, error) {
 		return nil, ErrTunnelConfig
 	}
 	r.sdk = sdk
+	if c.outgoing != nil {
+		r.outgoing = &outgoingClient{sdk: sdk, origin: c.outgoing.GatewayCredential.Origin}
+	}
 	return r, nil
 }
 
@@ -186,6 +192,9 @@ func (r *Tunnel) probe(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	// Capture the session before consulting external sources. A result from
+	// preflight or a superseded transport must never authorize its successor.
+	apply := r.sdk.BeginSecurityRenewal()
 	result := make(chan securityResult, 1)
 	go func() {
 		var value securityResult
@@ -215,7 +224,7 @@ func (r *Tunnel) probe(ctx context.Context) error {
 		// callback starts, and a late successful result cannot revive the client.
 		r.sdk.Revoke()
 	} else {
-		err = r.sdk.SetSecurity(true, value.until)
+		err = apply(true, value.until)
 		// Before Run/while connecting there is no session to update. Initial
 		// readiness remains false; a fresh observation is required after attach.
 		if errors.Is(err, client.ErrClientNotReady) || errors.Is(err, client.ErrClientClosed) {
