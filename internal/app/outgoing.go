@@ -10,17 +10,19 @@ import (
 
 	"github.com/solodyagin/outgate-sdk/client"
 	"github.com/solodyagin/outgate-sdk/revocation"
+	"github.com/solodyagin/outgate-service-template/internal/config"
 )
 
 // OutgoingHTTPS enables signed background service calls for a deployment.
 // ServerRoots and GatewayOwner describe its service listener, independently of
-// QUIC. CheckSigningKey authenticates the configured generation for this caller
-// and returns its original authorization bound (at most five seconds ahead).
+// QUIC. Authority provides a coherent view of current outgoing permissions.
+// Existing deployments can supply their independent CheckSigningKey instead.
 type OutgoingHTTPS struct {
 	ServerRoots     *x509.CertPool
 	GatewayOwner    string
 	SigningKey      client.HMACKey
 	KeyNotAfter     time.Time
+	Authority       *config.OutgoingAuthority
 	CheckSigningKey func(ctx context.Context, caller, keyID string) (time.Time, error)
 	MaxConcurrent   int
 }
@@ -46,15 +48,20 @@ func (a DeploymentAuthorities) newDeploymentTunnel(origin string, c TunnelConfig
 
 func (s *CredentialRevocations) outgoingConfig(origin string, c OutgoingHTTPS) (*client.ServiceHTTPConfig, error) {
 	key := revocation.CredentialEntry{ServiceID: s.recipient, Kind: "hmac_key_id", Value: c.SigningKey.ID}
-	if !s.usable(context.Background()) || !slices.Contains(s.owners, c.GatewayOwner) || key.Validate() != nil || c.CheckSigningKey == nil || !time.Now().Before(c.KeyNotAfter) {
+	if !s.usable(context.Background()) || !slices.Contains(s.owners, c.GatewayOwner) || key.Validate() != nil || (c.Authority == nil) == (c.CheckSigningKey == nil) || !time.Now().Before(c.KeyNotAfter) {
 		return nil, ErrTunnelConfig
 	}
 	// Keep only the public key identity and authorization callback in the closure.
 	// The SDK validates and owns its own copy of the secret and listener trust.
 	check, hard := c.CheckSigningKey, c.KeyNotAfter
+	var authority func(context.Context, client.ServiceHTTPAuthorityQuery) (client.ServiceHTTPAuthorityLease, error)
+	if c.Authority != nil {
+		authority = c.Authority.Check
+	}
 	return &client.ServiceHTTPConfig{
 		ServerRoots: c.ServerRoots, SigningKey: c.SigningKey, MaxConcurrent: c.MaxConcurrent,
 		GatewayCredential: &client.GatewayCredentialBinding{Origin: origin, Owner: c.GatewayOwner},
+		CheckAuthority:    authority,
 		CheckCredential: func(ctx context.Context, entry revocation.CredentialEntry) (time.Time, error) {
 			if entry.Kind != "hmac_key_id" {
 				return s.CheckCredentialFreshness(ctx, entry)
@@ -62,17 +69,20 @@ func (s *CredentialRevocations) outgoingConfig(origin string, c OutgoingHTTPS) (
 			if entry != key || !s.usable(ctx) || !time.Now().Before(hard) {
 				return time.Time{}, ErrSecurityState
 			}
-			until, err := check(ctx, key.ServiceID, key.Value)
-			now := time.Now()
-			if err != nil || !now.Before(until) || until.After(now.Add(5*time.Second)) {
-				return time.Time{}, ErrSecurityState
+			until := hard
+			if check != nil {
+				lease, err := check(ctx, key.ServiceID, key.Value)
+				now := time.Now()
+				if err != nil || !now.Before(lease) || lease.After(now.Add(5*time.Second)) {
+					return time.Time{}, ErrSecurityState
+				}
+				if lease.Before(until) {
+					until = lease
+				}
 			}
 			fresh, err := s.CheckCredentialFreshness(ctx, key)
 			if err != nil {
 				return time.Time{}, err
-			}
-			if hard.Before(until) {
-				until = hard
 			}
 			if fresh.Before(until) {
 				until = fresh

@@ -1,9 +1,9 @@
 # Зависимости и проверки
 
-Шаблон закрепляет опубликованный SDK `v0.0.0-20261213094659-06f7c54fa6c6`,
-с изоляцией отмены и продлением проверки безопасности текущей сессии.
+Шаблон закрепляет опубликованный SDK `v0.0.0-20261217191611-896f1e4d5d8b`
+с проверкой актуального допуска исходящего HTTPS.
 Тесты регистрации QUIC используют уже закреплённый quic-go напрямую.
-Gateway закрепляет ту же revision SDK. Графы модулей независимы. Это промежуточный pseudo-version для
+Gateway закрепляет SDK независимо. Это промежуточный pseudo-version для
 разработки, не обещанный SemVer release готового boilerplate. SDK импортируется
 обычным Go tooling; local replace, соседние checkout и gateway imports отсутствуют.
 Самостоятельный local HTTP runtime остаётся stdlib-кодом, но общий binary/module
@@ -11,7 +11,7 @@ Gateway закрепляет ту же revision SDK. Графы модулей �
 
 | Собранный модуль | Версия | Лицензия |
 |---|---|---|
-| github.com/solodyagin/outgate-sdk | v0.0.0-20261213094659-06f7c54fa6c6 | MIT |
+| github.com/solodyagin/outgate-sdk | v0.0.0-20261217191611-896f1e4d5d8b | MIT |
 | github.com/quic-go/quic-go | v0.65.0 | MIT |
 | github.com/quic-go/qpack | v0.6.0 | MIT |
 | golang.org/x/crypto | v0.60.0 | BSD-3-Clause |

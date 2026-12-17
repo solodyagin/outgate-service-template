@@ -3,12 +3,16 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +23,7 @@ import (
 	"github.com/solodyagin/outgate-sdk/httpsig"
 	v1 "github.com/solodyagin/outgate-sdk/protocol/v1"
 	"github.com/solodyagin/outgate-sdk/revocation"
+	"github.com/solodyagin/outgate-service-template/internal/config"
 )
 
 func outgoingFixture(f *credentialSourceFixture) *OutgoingHTTPS {
@@ -108,7 +113,7 @@ func TestOutgoingSigningLease(t *testing.T) {
 }
 
 func TestOutgoingHTTPSNative(t *testing.T) {
-	for _, mode := range []string{"key", "gateway", "authority"} {
+	for _, mode := range []string{"key", "gateway", "key-authority", "snapshot"} {
 		t.Run(mode, func(t *testing.T) {
 			f := credentialSourceSetup(t)
 			userMust(t, revocation.InitializeCredentialSQLite(t.Context(), f.config))
@@ -177,6 +182,11 @@ func TestOutgoingHTTPSNative(t *testing.T) {
 				}
 				return time.Now().Add(5 * time.Second), nil
 			}
+			var publish func(string, bool)
+			if mode == "snapshot" {
+				a.Outgoing.Authority, publish = outgoingSnapshotFixture(t, f, server.URL)
+				a.Outgoing.CheckSigningKey = nil
+			}
 			tunnel, err := BootstrapTunnel(t.Context(), d, a)
 			userMust(t, err)
 			clear(a.Outgoing.SigningKey.Secret)
@@ -193,6 +203,9 @@ func TestOutgoingHTTPSNative(t *testing.T) {
 			defer carrier.Close()
 			userMust(t, tunnel.WaitReady(ctx))
 			userMust(t, s.Sync(ctx))
+			if publish != nil {
+				publish("1", true)
+			}
 			req, err := tunnel.NewServiceRequest(ctx, "GET", "sender", "api", "/feed?x=1", nil)
 			userMust(t, err)
 			if checks.Load() != 0 {
@@ -205,7 +218,7 @@ func TestOutgoingHTTPSNative(t *testing.T) {
 			// cleanup would test the already-closed body, not the streaming read.
 			readDone := make(chan error, 1)
 			go func() { _, readErr := io.Copy(io.Discard, resp.Body); readDone <- readErr }()
-			if discovered.Load() != 1 || checks.Load() == 0 {
+			if discovered.Load() != 1 || mode != "snapshot" && checks.Load() == 0 {
 				t.Fatal("incorrect discovery/signing checks")
 			}
 			if mode == "key" {
@@ -231,8 +244,10 @@ func TestOutgoingHTTPSNative(t *testing.T) {
 				f.revoke(revocation.CredentialEntry{Kind: "hmac_key_id", ServiceID: "reports", Value: "reports-key"})
 			case "gateway":
 				f.revoke(revocation.CredentialEntry{Kind: "certificate_serial", ServiceID: "gateway-signer", Value: "2"})
-			case "authority":
+			case "key-authority":
 				disabled.Store(true)
+			case "snapshot":
+				publish("2", false)
 			}
 			userMust(t, s.Sync(ctx))
 			select {
@@ -269,5 +284,39 @@ func TestOutgoingHTTPSNative(t *testing.T) {
 				t.Fatal("tunnel cleanup stalled")
 			}
 		})
+	}
+}
+
+func outgoingSnapshotFixture(t *testing.T, f *credentialSourceFixture, origin string) (*config.OutgoingAuthority, func(string, bool)) {
+	t.Helper()
+	root, dir := t.TempDir(), t.TempDir()
+	checkpoint := filepath.Join(root, "checkpoint.json")
+	epoch := [32]byte{1}
+	encodedEpoch := hex.EncodeToString(epoch[:])
+	source, err := config.NewOutgoingAuthority(checkpoint, dir, epoch)
+	userMust(t, err)
+	leaf := f.syncConfig.Certificate.Leaf
+	spki := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
+	return source, func(revision string, allow bool) {
+		t.Helper()
+		now := time.Now()
+		rules := []any{map[string]any{"target": "sender", "method": "GET", "discovery": true}}
+		if allow {
+			rules = append(rules, map[string]any{"target": "sender", "method": "GET", "prefix": "/sender"})
+		}
+		data, err := json.Marshal(map[string]any{
+			"epoch": encodedEpoch, "revision": revision, "observed_at": now, "valid_until": now.Add(5 * time.Second),
+			"caller": "reports", "instance": "reports-1", "version": "1.0.0", "origin": origin, "gateway_owner": "gateway-signer",
+			"credential_generation": "1", "spki_sha256": hex.EncodeToString(spki[:]), "certificate_serial": leaf.SerialNumber.Text(16),
+			"grant_id": credentialGrant, "grant_not_after": f.syncConfig.CredentialExpiresAt,
+			"signing_key_id": "reports-key", "signing_key_not_after": now.Add(time.Minute), "role": "round_robin", "enabled": true, "rules": rules,
+		})
+		userMust(t, err)
+		digest := sha256.Sum256(data)
+		head, err := json.Marshal(map[string]string{"epoch": encodedEpoch, "revision": revision, "sha256": hex.EncodeToString(digest[:])})
+		userMust(t, err)
+		userMust(t, os.WriteFile(filepath.Join(dir, revision+".json"), data, 0600))
+		userMust(t, os.WriteFile(checkpoint+".next", head, 0600))
+		userMust(t, os.Rename(checkpoint+".next", checkpoint))
 	}
 }
