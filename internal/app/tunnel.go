@@ -24,6 +24,7 @@ var (
 // must be current and at most five seconds when the check completes.
 type TunnelConfig struct {
 	outgoing *client.ServiceHTTPConfig
+	access   *handlers.Access
 	QUIC     client.QUICConfig
 	Incoming delivery.HandlerConfig
 	// RuntimeAuthority is bound only after owned replay bootstrap supplies its store.
@@ -80,9 +81,9 @@ func NewTunnel(c TunnelConfig) (*Tunnel, error) {
 		QUIC:             &c.QUIC,
 		ServiceHTTP:      c.outgoing,
 		IncomingDelivery: &c.Incoming,
-		Handler: handlers.New(func() bool {
+		Handler: handlers.NewWithAccess(func() bool {
 			return r.sdk.Status().State == sessionstate.Ready
-		}),
+		}, c.access),
 	})
 	if err != nil {
 		return nil, ErrTunnelConfig

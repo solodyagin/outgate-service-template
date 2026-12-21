@@ -4,7 +4,7 @@
 
 **Сейчас работает local-режим:** обычный HTTP-сервер на `127.0.0.1:8080`, примеры handlers, проверка готовности и graceful shutdown. Для него не нужны gateway, сертификаты или база данных. Запуск поддерживается на Linux и Windows без Docker и WSL.
 
-Runtime для подключения через SDK добавлен как Go API для подготовленной deployment-конфигурации; [transport bootstrap](docs/transport-security.md) загружает CA и создаёт SDK credential manifest provider; полный bootstrap security authorities остаётся следующей работой. Для ограниченного публичного handler добавлен отдельный `serve-milestone` CLI, описанный ниже. Режимы development и production пока завершаются ошибкой до открытия порта; это ещё не готовый шаблон production-сервиса.
+Runtime для подключения через SDK добавлен как Go API для подготовленной deployment-конфигурации; [transport bootstrap](docs/transport-security.md) загружает CA и создаёт SDK credential manifest provider; полный bootstrap security authorities остаётся следующей работой. Отдельный `serve-milestone` CLI запускает ограниченные loopback-профили, описанные ниже. Режимы development и production пока завершаются ошибкой до открытия порта; это ещё не готовый шаблон production-сервиса.
 
 ## Быстрый старт
 
@@ -118,7 +118,7 @@ go vet ./...
 
 В tunnel-режиме сервис сам устанавливает исходящее соединение к gateway. Gateway доставляет запросы через туннель к тому же прикладному `http.Handler`; отдельный публичный входящий порт сервиса не требуется.
 
-В шаблон добавлен [SDK runtime](docs/tunnel-runtime.md) для подготовленных QUIC credentials, входящего middleware и текущей security authority. Он управляет lifecycle клиента и readiness. Добавлены [deployment env snapshot](docs/deployment-config.md) и [transport profile loader](docs/transport-security.md). Для issuer verification добавлены [typed managed issuer binding](docs/issuer-authority.md) и [issuer file profile](docs/issuer-profile.md). Добавлен [durable user revocation bootstrap](docs/user-revocations.md) с SDK mTLS Synchronizer и проверкой admission/renewal. Добавлен [owned credential revocation bootstrap](docs/credential-revocations.md), совместимый с user source и incoming SDK authority binder. Для полного signed/JWT CLI-профиля ещё требуется композиция grant/policy/signing/user authorities; отдельный public-only milestone уже связывает mTLS/grant и credential source. [SQLite replay bootstrap](docs/replay-bootstrap.md) уже связывает отдельную БД с runtime, readiness и shutdown; инициализация выполняется только явно. SDK уже предоставляет [QUIC-подключение и credentials](https://github.com/solodyagin/outgate-sdk/blob/main/client/quic.md), [incoming delivery middleware](https://github.com/solodyagin/outgate-sdk/blob/main/delivery/README.md) и [межсервисный HTTPS-клиент](https://github.com/solodyagin/outgate-sdk/blob/main/client/service_http.md). Наличие runtime API не означает готовность production-подключения: полные default CLI tunnel-режимы пока закрыты; явный `serve-milestone` ограничен публичным `/hello`.
+В шаблон добавлен [SDK runtime](docs/tunnel-runtime.md) для подготовленных QUIC credentials, входящего middleware и текущей security authority. Он управляет lifecycle клиента и readiness. Добавлены [deployment env snapshot](docs/deployment-config.md) и [transport profile loader](docs/transport-security.md). Для issuer verification добавлены [typed managed issuer binding](docs/issuer-authority.md) и [issuer file profile](docs/issuer-profile.md). Добавлен [durable user revocation bootstrap](docs/user-revocations.md) с SDK mTLS Synchronizer и проверкой admission/renewal. Добавлен [owned credential revocation bootstrap](docs/credential-revocations.md), совместимый с user source и incoming SDK authority binder. Loopback CLI связывает grant, policy, signing и user authorities для публичной и подписанной доставки. [SQLite replay bootstrap](docs/replay-bootstrap.md) уже связывает отдельную БД с runtime, readiness и shutdown; инициализация выполняется только явно. SDK уже предоставляет [QUIC-подключение и credentials](https://github.com/solodyagin/outgate-sdk/blob/main/client/quic.md), [incoming delivery middleware](https://github.com/solodyagin/outgate-sdk/blob/main/delivery/README.md) и [межсервисный HTTPS-клиент](https://github.com/solodyagin/outgate-sdk/blob/main/client/service_http.md). Наличие runtime API не означает готовность production-подключения: полные default CLI tunnel-режимы пока закрыты; явный `serve-milestone` поддерживает `/hello` и опциональный JWT-маршрут `/protected`.
 
 Оператор deployment выдаёт или согласует:
 
@@ -138,7 +138,7 @@ go vet ./...
 | `development tunnel mode is not implemented` | Development-подключение ещё не добавлено; для handlers используйте local |
 | `invalid SERVICE_MODE` | Значение должно быть точным; для текущего запуска подходит `local` |
 | Ошибка bind / адрес уже используется | Освободите `127.0.0.1:8080`; второй экземпляр не сможет занять тот же порт |
-| `/protected` возвращает `401` | Это ожидаемо: собственной auth-интеграции пока нет |
+| `/protected` возвращает `401` | Для доступа требуется JWT в protected loopback-профиле |
 | Нет доступа с другой машины | Local listener принимает соединения только через loopback |
 
 Подробный контракт следующих этапов: [руководство по разработке сервисов](https://github.com/solodyagin/outgate/blob/main/docs/service-development.md) и [ТЗ, раздел 10.3](https://github.com/solodyagin/outgate/blob/main/docs/requirements.md#103-отдельные-репозитории-шлюза-sdk-и-шаблона-сервиса). Эти документы описывают также возможности, ещё не реализованные в шаблоне.
@@ -147,10 +147,11 @@ go vet ./...
 
 MIT. См. [LICENSE](LICENSE). Лицензии зависимостей — в [dependencies](docs/dependencies.md).
 
-Добавлен отдельный явный CLI-профиль `serve-milestone -config <service.json>` для
-локального `GET /hello` через настоящий gateway QUIC/HTTP3 + SQLite. Установку
-создаёт gateway `provision-demo` с привязкой к собранному executable сервиса.
-Профиль использует mTLS/grant и свежие durable credential revocations; signed
-межсервисные вызовы в нём запрещены. Инструкция и границы:
-[public HTTP milestone](https://github.com/solodyagin/outgate/blob/main/docs/public-http-milestone.md).
+Команда `serve-milestone -config <service.json>` запускает установку
+`provision-demo`, привязанную к собранному executable сервиса. Обычный профиль
+публикует `GET /hello`, смешанный добавляет подписанный background-вызов, а
+защищённый профиль публикует `GET /protected`. Для него сервис проверяет
+браузерный access JWT или принимает пользовательский контекст после SDK
+проверки delegation JWT. Обе ветки проверяют отзывы и требуют роль `reader`.
+[Инструкция к loopback-стенду](https://github.com/solodyagin/outgate/blob/main/docs/public-http-milestone.md).
 Default production/development CLI по-прежнему закрыты; standalone local-режим сохранён.

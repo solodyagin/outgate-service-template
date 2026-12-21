@@ -89,3 +89,11 @@ binder. Template связывает owned source с существующим rea
 Стандартная библиотека обновлена вместе с компилятором, SBOM и уведомлением
 о лицензии. Требования x/net также повышают x/crypto до v0.60.0; прочие версии
 сохранены. Wire- и SQL-контракты этим обновлением не меняются.
+
+Проверка внешнего access JWT в protected loopback-профиле использует
+`github.com/golang-jwt/jwt/v5 v5.4.0`. Шаблон фиксирует RS256 и публичный
+ключ установки. Delegation JWT проверяет закреплённый Outgate SDK.
+MIT notice сверён с модулем, Linux/Windows compiled SBOM включает новую
+зависимость. `govulncheck v1.10.0 -test ./...` завершился без находок.
+[Версия модуля](https://pkg.go.dev/github.com/golang-jwt/jwt/v5@v5.4.0) ·
+[MIT notice](third-party/github.com_golang-jwt_jwt_v5-v5.4.0.LICENSE)

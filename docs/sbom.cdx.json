@@ -48,6 +48,37 @@
     },
     {
       "type": "library",
+      "name": "github.com/golang-jwt/jwt/v5",
+      "version": "v5.4.0",
+      "purl": "pkg:golang/github.com/golang-jwt/jwt/v5@v5.4.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "outgate:go:sum",
+          "value": "h1:jJN4zDEjOuLrf58D7fEGYMrWDiGczMt+IavHmCc8lvM="
+        },
+        {
+          "name": "outgate:license:file",
+          "value": "third-party/github.com_golang-jwt_jwt_v5-v5.4.0.LICENSE"
+        },
+        {
+          "name": "outgate:platform",
+          "value": "linux/amd64"
+        },
+        {
+          "name": "outgate:platform",
+          "value": "windows/amd64"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "github.com/google/uuid",
       "version": "v1.6.0",
       "purl": "pkg:golang/github.com/google/uuid@v1.6.0",

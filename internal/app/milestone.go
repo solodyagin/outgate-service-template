@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 
 const milestoneProfile = "public-http-milestone-v1"
 const mixedMilestoneProfile = "mixed-http-milestone-v1"
+const protectedMilestoneProfile = "protected-http-milestone-v1"
 
 var ErrMilestone = errors.New("service: HTTP milestone unavailable")
 
@@ -43,6 +45,7 @@ type milestoneConfig struct {
 	ValidUntil      time.Time             `json:"valid_until"`
 	RevocationEpoch [32]byte              `json:"revocation_epoch"`
 	Mixed           *mixedMilestoneConfig `json:"mixed,omitempty"`
+	JWT             *milestoneJWT         `json:"jwt,omitempty"`
 }
 
 func readMilestone(ctx context.Context, name string) (milestoneConfig, string, error) {
@@ -87,6 +90,10 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 		if len(fields) != 11 || !c.Mixed.valid(fields["mixed"], c.RevocationEpoch, c.GrantID) {
 			return c, "", ErrMilestone
 		}
+	case protectedMilestoneProfile:
+		if len(fields) != 12 || !c.Mixed.valid(fields["mixed"], c.RevocationEpoch, c.GrantID) || !c.JWT.valid(fields["jwt"], c.ValidUntil) {
+			return c, "", ErrMilestone
+		}
 	default:
 		return c, "", ErrMilestone
 	}
@@ -97,7 +104,11 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 		return c, "", ErrMilestone
 	}
 	r := c.Registration
-	if r.Validate() != nil || r.ServiceID != "demo" || r.InstanceID != "demo-1" || r.Version != "1.0.0" || len(r.Paths) != 1 || r.Paths[0] != "/hello" || r.PathMode != "preserve" || r.RewriteMountHeaders || !r.ReadinessCheckConfigured || r.CredentialGeneration != nil {
+	paths := []string{"/hello"}
+	if c.JWT != nil {
+		paths = append(paths, "/protected")
+	}
+	if r.Validate() != nil || r.ServiceID != "demo" || r.InstanceID != "demo-1" || r.Version != "1.0.0" || !slices.Equal(r.Paths, paths) || r.PathMode != "preserve" || r.RewriteMountHeaders || !r.ReadinessCheckConfigured || r.CredentialGeneration != nil {
 		return c, "", ErrMilestone
 	}
 	return c, filepath.Dir(absolute), nil
@@ -113,9 +124,10 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 	if err != nil {
 		return err
 	}
+	stage := "credentials"
 	defer func() {
 		if failure != nil {
-			failure = ErrMilestone
+			failure = fmt.Errorf("%w: %s", ErrMilestone, stage)
 		}
 	}()
 	executable, err := os.Executable()
@@ -178,14 +190,43 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 	if err != nil {
 		return err
 	}
-	lifetime, cancel := context.WithCancel(ctx)
+	// Keep the credential and user authorities available until tunnel drain has
+	// joined. Canceling a synchronizer immediately invalidates its snapshot.
+	sourceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	syncDone := make(chan error, 1)
-	go func() { syncDone <- syncer.Run(lifetime) }()
+	go func() { syncDone <- syncer.Run(sourceCtx) }()
 	defer func() { cancel(); _ = syncer.Shutdown(context.Background()); <-syncDone }()
+	var users *UserRevocations
+	if c.JWT != nil {
+		stage = "user revocations"
+		users, err = OpenUserRevocations(ctx, revocation.SQLiteConfig{
+			Path: filepath.Join(root, "service-users.db"), ServiceID: "demo", Epoch: c.RevocationEpoch, Capacity: 128, MaxBatch: 128,
+		}, revocation.SyncConfig{
+			Endpoint: c.Endpoint, TrustDomain: c.TrustDomain, GrantID: c.GrantID, ServerRoots: serverRoots,
+			Certificate: snapshot.Certificate, CredentialExpiresAt: hard, Interval: 2 * time.Second, Timeout: time.Second,
+		})
+		if err != nil {
+			return err
+		}
+		usersDone := make(chan error, 1)
+		go func() { usersDone <- users.Run(sourceCtx) }()
+		defer func() {
+			cancel()
+			stopErr, runErr := users.Shutdown(context.Background()), <-usersDone
+			if errors.Is(runErr, context.Canceled) {
+				runErr = nil
+			}
+			if failure == nil && (stopErr != nil || runErr != nil) {
+				stage = "user revocation shutdown"
+			}
+			failure = errors.Join(failure, stopErr, runErr)
+		}()
+	}
 	// The gateway's replay barrier is real. Only startup waiting is retried here;
 	// no application request has been sent and no credential is fabricated.
-	startup, stopStartup := context.WithTimeout(lifetime, 180*time.Second)
+	stage = "credential synchronization"
+	startup, stopStartup := context.WithTimeout(ctx, 180*time.Second)
 	defer stopStartup()
 	for {
 		if _, err = store.CheckCredentialFreshness(startup, revocation.CredentialEntry{ServiceID: "demo", Kind: "grant_id", Value: c.GrantID}); err == nil {
@@ -210,8 +251,9 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 		return err
 	}
 	q := client.QUICConfig{Address: c.Address, ServerName: c.ServerName, TrustDomain: c.TrustDomain, ServerRoots: serverRoots, ClientRoots: serverRoots, Register: c.Registration, Credentials: staticSource, CredentialRevocations: &client.QUICCredentialRevocations{GatewayOwner: "gateway", CheckCredential: store.CheckCredentialFreshness}}
+	stage = "tunnel"
 	if c.Mixed != nil {
-		return runMixedMilestone(lifetime, root, c, q, snapshot.Certificate.Leaf, hard, store.CheckCredentialFreshness, recipientReplay)
+		return runMixedMilestone(ctx, root, c, q, snapshot.Certificate.Leaf, hard, store.CheckCredentialFreshness, recipientReplay, users)
 	}
 	q.Session.ReadinessCheck = func(ctx context.Context) error { return ctx.Err() }
 	var sdk *client.Client
@@ -228,7 +270,7 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 		return err
 	}
 	runDone := make(chan error, 1)
-	go func() { runDone <- sdk.Run(lifetime) }()
+	go func() { runDone <- sdk.Run(ctx) }()
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	readyReported := false
@@ -241,7 +283,10 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 			joined = true
 		case <-ticker.C:
 			apply := sdk.BeginSecurityRenewal()
-			until, checkErr := store.CheckCredentialFreshness(lifetime, revocation.CredentialEntry{ServiceID: "demo", Kind: "grant_id", Value: c.GrantID})
+			until, checkErr := store.CheckCredentialFreshness(ctx, revocation.CredentialEntry{ServiceID: "demo", Kind: "grant_id", Value: c.GrantID})
+			if ctx.Err() != nil {
+				break
+			}
 			if hard.Before(until) {
 				until = hard
 			}

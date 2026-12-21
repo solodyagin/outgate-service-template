@@ -3,6 +3,7 @@ module github.com/solodyagin/outgate-service-template
 go 1.27.5
 
 require (
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/quic-go/quic-go v0.65.0
 	github.com/solodyagin/outgate-sdk v0.0.0-20261221104404-be805e170f9e
 )

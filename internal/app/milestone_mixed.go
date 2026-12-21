@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/solodyagin/outgate-sdk/client"
@@ -22,6 +23,7 @@ import (
 	"github.com/solodyagin/outgate-sdk/revocation"
 	"github.com/solodyagin/outgate-sdk/sessionstate"
 	"github.com/solodyagin/outgate-service-template/internal/config"
+	"github.com/solodyagin/outgate-service-template/internal/handlers"
 )
 
 type mixedMilestoneConfig struct {
@@ -52,13 +54,19 @@ func (c *mixedMilestoneConfig) valid(raw json.RawMessage, epoch [32]byte, recipi
 // The gateway independently enforces durable policy and verifies the caller's
 // mTLS identity. The recipient owns its connection state and observes durable
 // revocations for both grants, the gateway certificate and the recipient key.
-func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q client.QUICConfig, leaf *x509.Certificate, hard time.Time, check func(context.Context, revocation.CredentialEntry) (time.Time, error), store replayBackend) error {
+func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q client.QUICConfig, leaf *x509.Certificate, hard time.Time, check func(context.Context, revocation.CredentialEntry) (time.Time, error), store replayBackend, users *UserRevocations) error {
 	key, err := readMilestoneRecipientKey(filepath.Join(root, "recipient.key"))
 	if err != nil {
 		return err
 	}
 	defer clear(key.Secret)
-	verifier, err := delivery.New(delivery.Config{Leg: httpsig.Gateway})
+	var verifier *delivery.Verifier
+	var access *handlers.Access
+	if c.JWT == nil {
+		verifier, err = delivery.New(delivery.Config{Leg: httpsig.Gateway})
+	} else {
+		verifier, access, err = c.JWT.handlers(hard, users)
+	}
 	if err != nil {
 		return err
 	}
@@ -85,19 +93,23 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 		return check(ctx, target)
 	}
 	reg := c.Registration
-	publicBinding := delivery.Binding{Target: reg.ServiceID, Instance: reg.InstanceID, Version: reg.Version, Prefix: reg.Paths[0]}
-	signedBinding := publicBinding
-	signedBinding.Caller, signedBinding.GrantID = "caller", mixed.CallerGrantID
+	binding := func(meta httpsig.Request, signed bool) (delivery.Binding, error) {
+		path, err := v1.DecodeRoutePath(meta.RawURI)
+		if err != nil || !slices.Contains(reg.Paths, path) || meta.Method != http.MethodGet {
+			return delivery.Binding{}, delivery.ErrForbidden
+		}
+		result := delivery.Binding{Target: reg.ServiceID, Instance: reg.InstanceID, Version: reg.Version, Prefix: path}
+		if signed {
+			result.Caller, result.GrantID = "caller", mixed.CallerGrantID
+		}
+		return result, nil
+	}
 
 	checkSecurity := func(ctx context.Context) (time.Time, error) {
 		return milestoneCredentialLease(ctx, hard, publicTargets, check)
 	}
 	var tunnel *Tunnel
-	admit := func(ctx context.Context, meta httpsig.Request, targets []revocation.CredentialEntry) (time.Time, error) {
-		path, err := v1.DecodeRoutePath(meta.RawURI)
-		if err != nil || path != publicBinding.Prefix || meta.Method != http.MethodGet {
-			return time.Time{}, delivery.ErrForbidden
-		}
+	admit := func(ctx context.Context, targets []revocation.CredentialEntry) (time.Time, error) {
 		before := tunnel.Status()
 		if !before.Connected || before.State != sessionstate.Ready || store.Ready(ctx) != nil {
 			return time.Time{}, delivery.ErrUnavailable
@@ -118,27 +130,47 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			if !mixed.gatewayPeer(peer) {
 				return delivery.Binding{}, time.Time{}, delivery.ErrDelivery
 			}
-			until, err := admit(ctx, meta, publicTargets)
-			return publicBinding, until, err
+			expected, err := binding(meta, false)
+			if err != nil {
+				return delivery.Binding{}, time.Time{}, err
+			}
+			until, err := admit(ctx, publicTargets)
+			return expected, until, err
 		}},
 		Prepare: func(ctx context.Context, peer *tls.ConnectionState, meta httpsig.Request) (delivery.Key, delivery.Binding, error) {
 			if !mixed.gatewayPeer(peer) {
 				return delivery.Key{}, delivery.Binding{}, delivery.ErrDelivery
 			}
-			if _, err := admit(ctx, meta, signedTargets); err != nil {
+			expected, err := binding(meta, true)
+			if err != nil {
 				return delivery.Key{}, delivery.Binding{}, err
 			}
-			return key, signedBinding, nil
+			if _, err := admit(ctx, signedTargets); err != nil {
+				return delivery.Key{}, delivery.Binding{}, err
+			}
+			return key, expected, nil
 		},
 		Authorize: func(ctx context.Context, meta httpsig.Request, verified delivery.Verified) (time.Time, error) {
-			if _, user := verified.Identity(); user || verified.Binding() != signedBinding {
+			expected, err := binding(meta, true)
+			id, user := verified.Identity()
+			if err != nil || verified.Binding() != expected || user != (expected.Prefix == "/protected") {
 				return time.Time{}, delivery.ErrForbidden
 			}
-			return admit(ctx, meta, signedTargets)
+			until, err := admit(ctx, signedTargets)
+			if err != nil || !user {
+				return until, err
+			}
+			userUntil, err := users.CheckUser(ctx, id)
+			if userUntil.Before(until) {
+				until = userUntil
+			}
+			return until, err
 		},
 	}
 	authorities := DeploymentAuthorities{Incoming: incoming, CheckSecurity: checkSecurity}
-	tunnel, err = NewTunnel(bindReplay(config.TransportSecurity{QUIC: q, ValidUntil: hard}, "outgate:recipient:demo", store, authorities))
+	bound := bindReplay(config.TransportSecurity{QUIC: q, ValidUntil: hard}, "outgate:recipient:demo", store, authorities)
+	bound.access = access
+	tunnel, err = NewTunnel(bound)
 	if err != nil {
 		return err
 	}
