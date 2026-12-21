@@ -19,6 +19,7 @@ import (
 
 	"github.com/solodyagin/outgate-sdk/client"
 	v1 "github.com/solodyagin/outgate-sdk/protocol/v1"
+	"github.com/solodyagin/outgate-sdk/replay"
 	"github.com/solodyagin/outgate-sdk/revocation"
 	"github.com/solodyagin/outgate-sdk/sessionstate"
 	"github.com/solodyagin/outgate-service-template/internal/config"
@@ -26,20 +27,22 @@ import (
 )
 
 const milestoneProfile = "public-http-milestone-v1"
+const mixedMilestoneProfile = "mixed-http-milestone-v1"
 
-var ErrMilestone = errors.New("service: public HTTP milestone unavailable")
+var ErrMilestone = errors.New("service: HTTP milestone unavailable")
 
 type milestoneConfig struct {
-	ArtifactDigest  string      `json:"artifact_digest"`
-	Profile         string      `json:"profile"`
-	Address         string      `json:"address"`
-	Endpoint        string      `json:"revocation_endpoint"`
-	ServerName      string      `json:"server_name"`
-	TrustDomain     string      `json:"trust_domain"`
-	Registration    v1.Register `json:"registration"`
-	GrantID         string      `json:"grant_id"`
-	ValidUntil      time.Time   `json:"valid_until"`
-	RevocationEpoch [32]byte    `json:"revocation_epoch"`
+	ArtifactDigest  string                `json:"artifact_digest"`
+	Profile         string                `json:"profile"`
+	Address         string                `json:"address"`
+	Endpoint        string                `json:"revocation_endpoint"`
+	ServerName      string                `json:"server_name"`
+	TrustDomain     string                `json:"trust_domain"`
+	Registration    v1.Register           `json:"registration"`
+	GrantID         string                `json:"grant_id"`
+	ValidUntil      time.Time             `json:"valid_until"`
+	RevocationEpoch [32]byte              `json:"revocation_epoch"`
+	Mixed           *mixedMilestoneConfig `json:"mixed,omitempty"`
 }
 
 func readMilestone(ctx context.Context, name string) (milestoneConfig, string, error) {
@@ -62,7 +65,7 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 		return c, "", ErrMilestone
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(data, &fields) != nil || len(fields) != 10 {
+	if json.Unmarshal(data, &fields) != nil {
 		return c, "", ErrMilestone
 	}
 	for _, key := range []string{"artifact_digest", "profile", "address", "revocation_endpoint", "server_name", "trust_domain", "registration", "grant_id", "valid_until", "revocation_epoch"} {
@@ -72,7 +75,19 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&c) != nil || c.Profile != milestoneProfile || c.TrustDomain != "outgate.test" || c.GrantID == "" || c.RevocationEpoch == ([32]byte{}) || !time.Now().Before(c.ValidUntil) || ctx.Err() != nil {
+	if decoder.Decode(&c) != nil || c.TrustDomain != "outgate.test" || c.GrantID == "" || c.RevocationEpoch == ([32]byte{}) || !time.Now().Before(c.ValidUntil) || ctx.Err() != nil {
+		return c, "", ErrMilestone
+	}
+	switch c.Profile {
+	case milestoneProfile:
+		if len(fields) != 10 {
+			return c, "", ErrMilestone
+		}
+	case mixedMilestoneProfile:
+		if len(fields) != 11 || !c.Mixed.valid(fields["mixed"], c.RevocationEpoch, c.GrantID) {
+			return c, "", ErrMilestone
+		}
+	default:
 		return c, "", ErrMilestone
 	}
 	host, port, err := net.SplitHostPort(c.Address)
@@ -88,10 +103,8 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 	return c, filepath.Dir(absolute), nil
 }
 
-// RunMilestone is an explicit public-handler-only CLI profile. There is no
-// signed-delivery or user-identity authority: signed calls are refused and the
-// gateway's durable access policy allows none. Credential freshness comes from
-// the existing authenticated gateway feed, never an unconditional ready callback.
+// RunMilestone uses explicit loopback installation profiles and the authenticated
+// gateway credential feed. The mixed profile also opens owned recipient replay.
 func RunMilestone(ctx context.Context, name string) (failure error) {
 	if ctx == nil {
 		return ErrMilestone
@@ -143,7 +156,20 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 	if snapshot.Certificate.Leaf.NotAfter.Before(hard) {
 		hard = snapshot.Certificate.Leaf.NotAfter
 	}
-	store, err := revocation.OpenCredentialSQLite(ctx, revocation.CredentialSQLiteConfig{Path: filepath.Join(root, "service-revocations.db"), Epoch: c.RevocationEpoch, ServiceID: "demo", Owners: []string{"demo", "gateway"}, Capacity: 1024, MaxBatch: 128})
+	owners := []string{"demo", "gateway"}
+	var recipientReplay *replay.SQLite
+	if c.Mixed != nil {
+		owners = append(owners, "caller")
+		recipientReplay, err = replay.OpenSQLite(ctx, replay.SQLiteConfig{
+			Path: filepath.Join(root, "service-replay.db"), Namespace: "outgate:recipient:demo",
+			Epoch: c.Mixed.ReplayEpoch, Capacity: 2000, CallerCapacity: 1000, AdmittedRPS: 2, AdmittedBurst: 8,
+		})
+		if err != nil {
+			return err
+		}
+		defer func() { failure = errors.Join(failure, recipientReplay.Close()) }()
+	}
+	store, err := revocation.OpenCredentialSQLite(ctx, revocation.CredentialSQLiteConfig{Path: filepath.Join(root, "service-revocations.db"), Epoch: c.RevocationEpoch, ServiceID: "demo", Owners: owners, Capacity: 1024, MaxBatch: 128})
 	if err != nil {
 		return err
 	}
@@ -184,6 +210,9 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 		return err
 	}
 	q := client.QUICConfig{Address: c.Address, ServerName: c.ServerName, TrustDomain: c.TrustDomain, ServerRoots: serverRoots, ClientRoots: serverRoots, Register: c.Registration, Credentials: staticSource, CredentialRevocations: &client.QUICCredentialRevocations{GatewayOwner: "gateway", CheckCredential: store.CheckCredentialFreshness}}
+	if c.Mixed != nil {
+		return runMixedMilestone(lifetime, root, c, q, snapshot.Certificate.Leaf, hard, store.CheckCredentialFreshness, recipientReplay)
+	}
 	q.Session.ReadinessCheck = func(ctx context.Context) error { return ctx.Err() }
 	var sdk *client.Client
 	handler := handlers.New(func() bool { return sdk != nil && sdk.Status().State == sessionstate.Ready })
