@@ -62,6 +62,9 @@ func NewTunnel(c TunnelConfig) (*Tunnel, error) {
 	if c.Timeout == 0 {
 		c.Timeout = time.Second
 	}
+	if c.Incoming.Public != nil && c.QUIC.Register.PathMode == "strip" {
+		return nil, ErrTunnelConfig
+	}
 	if c.CheckSecurity == nil || c.Interval <= 0 || c.Interval > time.Second || c.Timeout <= 0 || c.Timeout > time.Second || c.QUIC.Development || c.QUIC.Session.SecurityReady || !c.QUIC.Session.SecurityDeadline.IsZero() || !c.Incoming.NativeExpiry {
 		return nil, ErrTunnelConfig
 	}

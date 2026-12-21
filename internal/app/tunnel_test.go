@@ -316,3 +316,34 @@ func TestTunnelActualSDKConstructorAndAcquisition(t *testing.T) {
 		}
 	}
 }
+
+func TestTunnelMixedIngressRequiresExplicitPublicAuthority(t *testing.T) {
+	var acquired atomic.Int32
+	cfg := preparedTunnel(t, &acquired)
+	cfg.QUIC.Register.PathMode = "preserve"
+	cfg.QUIC.Register.RewriteMountHeaders = false
+	var publicCalls atomic.Int32
+	cfg.Incoming.Public = &delivery.PublicConfig{Authorize: func(context.Context, *tls.ConnectionState, httpsig.Request) (delivery.Binding, time.Time, error) {
+		publicCalls.Add(1)
+		return delivery.Binding{}, time.Time{}, delivery.ErrUnavailable
+	}}
+	tunnel, err := NewTunnel(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if publicCalls.Load() != 0 || acquired.Load() != 0 {
+		t.Fatal("construction consulted authority")
+	}
+	if err = tunnel.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	cfg.QUIC.Register.PathMode = "strip"
+	if _, err = NewTunnel(cfg); !errors.Is(err, ErrTunnelConfig) {
+		t.Fatal("mixed strip profile was not rejected before connect", err)
+	}
+	cfg.QUIC.Register.PathMode = "preserve"
+	cfg.Incoming.Public.Authorize = nil
+	if _, err = NewTunnel(cfg); !errors.Is(err, ErrTunnelConfig) {
+		t.Fatal("missing public provider accepted", err)
+	}
+}

@@ -92,3 +92,26 @@ SDK mTLS Synchronizer с admission/renewal binding. Optional RuntimeAuthority
 передаётся через deployment/replay bootstrap и связывается в NewTunnel после
 заполнения replay store/namespace. Independent current Lookup, Prepare, Authorize
 и CheckSecurity остаются обязательными; user source не открывает CLI.
+
+
+## Общий incoming handler
+
+`TunnelConfig.Incoming.Public` (или `DeploymentAuthorities.Incoming.Public`)
+явно передаёт `delivery.PublicConfig` в закреплённый SDK. Signed Prepare,
+Authorize, RuntimeAuthority и durable replay сохраняются; новая independent
+Public.Authorize проверяет verified gateway, текущую recipient session/grant,
+public policy и credential freshness и возвращает точный tuple своей регистрации
+без Caller/GrantID. Callback обязателен и должен соблюдать context. Наличие TLS
+или успешного CheckSecurity не заменяет public per-request разрешение.
+
+Без Public runtime остаётся signed-only. С Public поддерживается preserve;
+strip отклоняется до credential acquisition. Публичный путь не создаёт verified
+user/caller, а ошибочная/частичная подпись никогда не становится внешним запросом.
+Signed контекст читается через delivery.FromContext, внешний mount — через
+отдельный delivery.PublicFromContext. Native I/O ограничивается lease≤5s;
+public streams/Upgrade и trailers этим binding пока не включаются.
+
+SDK проверен на настоящем reverse HTTP/3: две ветки одного handler, HMAC/replay,
+policy deny, native expiry, foreign instance и detached configuration. Тестовые
+providers не являются production authority. Полная CLI-композиция таких providers
+остаётся отдельным шагом; CLI serve-milestone сохраняет public-only профиль.
