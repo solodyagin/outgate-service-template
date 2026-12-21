@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"github.com/solodyagin/outgate-sdk/delegation"
 	"github.com/solodyagin/outgate-sdk/delivery"
 	"github.com/solodyagin/outgate-sdk/httpsig"
+	"github.com/solodyagin/outgate-service-template/internal/config"
 	"github.com/solodyagin/outgate-service-template/internal/handlers"
 )
 
@@ -17,18 +19,24 @@ type milestoneJWT struct {
 	Issuer        string `json:"issuer"`
 	AccessKey     []byte `json:"access_key"`
 	DelegationKey []byte `json:"delegation_key"`
+	JWKSURL       string `json:"jwks_url"`
 }
 
 func (c *milestoneJWT) valid(raw json.RawMessage, until time.Time) bool {
-	if c == nil || bytes.Equal(c.AccessKey, c.DelegationKey) || len(c.AccessKey) > 1024 || len(c.DelegationKey) > 1024 {
+	if c == nil || bytes.Equal(c.AccessKey, c.DelegationKey) || len(c.AccessKey) > 1024 || len(c.DelegationKey) > 1024 ||
+		(c.JWKSURL == "") == (len(c.DelegationKey) == 0) || until.After(time.Now().Add(5*time.Minute)) {
 		return false
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || len(fields) != 3 || fields["issuer"] == nil || fields["access_key"] == nil || fields["delegation_key"] == nil {
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 3 || fields["issuer"] == nil || fields["access_key"] == nil ||
+		(c.JWKSURL == "" && fields["delegation_key"] == nil) || (c.JWKSURL != "" && fields["jwks_url"] == nil) {
 		return false
 	}
 	if _, err := milestoneRSA(c.AccessKey); err != nil {
 		return false
+	}
+	if c.JWKSURL != "" {
+		return c.Issuer != ""
 	}
 	_, err := c.delegationVerifier(until)
 	return err == nil
@@ -54,21 +62,37 @@ func (c milestoneJWT) delegationVerifier(until time.Time) (*delegation.Verifier,
 	})
 }
 
-func (c milestoneJWT) handlers(until time.Time, users *UserRevocations) (*delivery.Verifier, *handlers.Access, error) {
+func (c milestoneJWT) access(until time.Time, users *UserRevocations) (*handlers.Access, error) {
 	if users == nil {
-		return nil, nil, ErrMilestone
-	}
-	issuer, err := c.delegationVerifier(until)
-	if err != nil {
-		return nil, nil, err
-	}
-	incoming, err := delivery.New(delivery.Config{Leg: httpsig.Gateway, JWT: issuer})
-	if err != nil {
-		return nil, nil, err
+		return nil, ErrMilestone
 	}
 	key, err := milestoneRSA(c.AccessKey)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return incoming, handlers.NewAccess(c.Issuer, key, until, users.CheckUser), nil
+	return handlers.NewAccess(c.Issuer, key, until, users.CheckUser), nil
+}
+
+func (c milestoneJWT) incoming(until time.Time) (*delivery.Verifier, error) {
+	issuer, err := c.delegationVerifier(until)
+	if err != nil {
+		return nil, err
+	}
+	return delivery.New(delivery.Config{Leg: httpsig.Gateway, JWT: issuer})
+}
+
+func (c milestoneJWT) managedIssuer(ctx context.Context, caFile string) (*IssuerAuthority, error) {
+	roots, until, err := config.LoadMilestoneRoots(ctx, caFile)
+	if err != nil {
+		return nil, err
+	}
+	issuer, err := NewIssuerAuthority(delegation.IssuerConfig{
+		Issuer: c.Issuer, Claims: delegation.ClaimMap{UserID: "sub", Roles: "roles", SessionID: "sid"},
+		Interval: 30 * time.Second, JWKS: delegation.JWKSConfig{URL: c.JWKSURL, Roots: roots, TTL: 90 * time.Second},
+	}, nil)
+	if err != nil {
+		return nil, err
+	}
+	issuer.caUntil = until
+	return issuer, nil
 }

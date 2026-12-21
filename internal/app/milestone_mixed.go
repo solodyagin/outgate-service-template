@@ -62,13 +62,35 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 	defer clear(key.Secret)
 	var verifier *delivery.Verifier
 	var access *handlers.Access
+	var issuer *IssuerAuthority
 	if c.JWT == nil {
 		verifier, err = delivery.New(delivery.Config{Leg: httpsig.Gateway})
 	} else {
-		verifier, access, err = c.JWT.handlers(hard, users)
+		access, err = c.JWT.access(hard, users)
+		if err == nil && c.JWT.JWKSURL == "" {
+			verifier, err = c.JWT.incoming(hard)
+		}
 	}
 	if err != nil {
 		return err
+	}
+	if c.JWT != nil && c.JWT.JWKSURL != "" {
+		issuer, err = c.JWT.managedIssuer(ctx, filepath.Join(root, "issuer-jwks-ca.pem"))
+		if err != nil {
+			return err
+		}
+		if err = issuer.Refresh(ctx); err != nil {
+			_ = issuer.Shutdown(context.Background())
+			return err
+		}
+		sourceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		done := make(chan error, 1)
+		go func() { done <- issuer.Run(sourceCtx) }()
+		defer func() {
+			cancel()
+			_ = issuer.Shutdown(context.Background())
+			<-done
+		}()
 	}
 	mixed := *c.Mixed
 	localSPKI := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
@@ -168,6 +190,12 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 		},
 	}
 	authorities := DeploymentAuthorities{Incoming: incoming, CheckSecurity: checkSecurity}
+	if issuer != nil {
+		authorities, err = issuer.Bind(authorities)
+		if err != nil {
+			return err
+		}
+	}
 	bound := bindReplay(config.TransportSecurity{QUIC: q, ValidUntil: hard}, "outgate:recipient:demo", store, authorities)
 	bound.access = access
 	tunnel, err = NewTunnel(bound)
