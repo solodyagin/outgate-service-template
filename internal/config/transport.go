@@ -182,3 +182,9 @@ func loadTransportRoots(ctx context.Context, name string) (*x509.CertPool, time.
 	}
 	return pool, until, nil
 }
+
+// LoadMilestoneRoots reuses the bounded strict CA loader for the explicit
+// isolated public HTTP profile; it does not select ambient trust.
+func LoadMilestoneRoots(ctx context.Context, name string) (*x509.CertPool, time.Time, error) {
+	return loadTransportRoots(ctx, name)
+}

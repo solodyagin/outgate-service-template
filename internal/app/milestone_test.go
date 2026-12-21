@@ -1,0 +1,65 @@
+package app
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	v1 "github.com/solodyagin/outgate-sdk/protocol/v1"
+)
+
+func TestMilestoneRejectsUnsupportedAuthorityAndNeverBootstrapsStores(t *testing.T) {
+	root := t.TempDir()
+	name := filepath.Join(root, "service.json")
+	caps := v1.BaselineCapabilities()
+	c := milestoneConfig{Profile: milestoneProfile, ArtifactDigest: "sha256:invalid", Address: "127.0.0.1:17171", Endpoint: "https://127.0.0.1:19443/outgate/revocations", ServerName: "127.0.0.1", TrustDomain: "outgate.test", GrantID: "public-id", ValidUntil: time.Now().Add(time.Hour), RevocationEpoch: [32]byte{1}, Registration: v1.Register{Type: "register", ProtocolVersion: 1, ProtocolMinor: 1, Capabilities: caps, RequiredCapabilities: caps, ServiceID: "demo", InstanceID: "demo-1", Version: "1.0.0", Paths: []string{"/hello"}, PathMode: "preserve", MaxConcurrentRequests: 16, ReadinessCheckConfigured: true}}
+	write := func(c milestoneConfig) {
+		t.Helper()
+		b, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(name, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(c)
+	if _, _, err := readMilestone(t.Context(), name); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunMilestone(t.Context(), name); err == nil {
+		t.Fatal("wrong executable digest accepted")
+	}
+	if files, _ := filepath.Glob(filepath.Join(root, "*.db*")); len(files) != 0 {
+		t.Fatal("launch created storage without explicit provisioning")
+	}
+	for _, edit := range []func(*milestoneConfig){
+		func(c *milestoneConfig) { c.Profile = "production" },
+		func(c *milestoneConfig) { c.Endpoint = "https://203.0.113.1/outgate/revocations" },
+		func(c *milestoneConfig) { c.Registration.Paths = []string{"/admin"} },
+		func(c *milestoneConfig) { c.ValidUntil = time.Now().Add(-time.Second) },
+	} {
+		invalid := c
+		edit(&invalid)
+		write(invalid)
+		if _, _, err := readMilestone(t.Context(), name); err == nil {
+			t.Fatal("unsupported profile accepted")
+		}
+	}
+	write(c)
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{`{"Profile":"public-http-milestone-v1",`, `{"unknown":true,`} {
+		data := append([]byte(prefix), b[1:]...)
+		if err = os.WriteFile(name, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err = readMilestone(t.Context(), name); err == nil {
+			t.Fatal("case alias or unknown authority field accepted")
+		}
+	}
+}
