@@ -153,5 +153,8 @@ MIT. См. [LICENSE](LICENSE). Лицензии зависимостей — в 
 защищённый профиль публикует `GET /protected`. Для него сервис проверяет
 браузерный access JWT или принимает пользовательский контекст после SDK
 проверки delegation JWT. Обе ветки проверяют отзывы и требуют роль `reader`.
+Параметр provision-demo `-browser-sse` включает `GET /protected/events`. Сервис
+привязывает проверенный браузерный JWT к SSE-потоку и завершает его при отзыве
+сессии или истечении допуска. Используйте тот же Bearer JWT в заголовке `fetch`.
 [Инструкция к loopback-стенду](https://github.com/solodyagin/outgate/blob/main/docs/public-http-milestone.md).
 Default production/development CLI по-прежнему закрыты; standalone local-режим сохранён.

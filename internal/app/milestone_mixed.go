@@ -189,6 +189,16 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			return until, err
 		},
 	}
+	if c.JWT != nil && c.JWT.BrowserSSE {
+		renewal, err := delivery.NewSecurityRenewal(delivery.RenewalOptions{MaxActive: 8})
+		if err != nil {
+			return err
+		}
+		incoming.Public.Session = &delivery.PublicSessionConfig{
+			Paths: []string{handlers.BrowserEventsPath}, Renewal: renewal,
+			Authenticate: access.AuthenticateEvents, CheckUser: users.CheckUser,
+		}
+	}
 	authorities := DeploymentAuthorities{Incoming: incoming, CheckSecurity: checkSecurity}
 	if issuer != nil {
 		authorities, err = issuer.Bind(authorities)

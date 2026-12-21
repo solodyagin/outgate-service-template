@@ -24,6 +24,8 @@ github.com/solodyagin/outgate-sdk v0.0.0-20261217191611-896f1e4d5d8b h1:d1zPcVat
 github.com/solodyagin/outgate-sdk v0.0.0-20261217191611-896f1e4d5d8b/go.mod h1:Ex3dZl9XlXuOz2s+jiMIPFI7KrouqEuL9oidVG226zg=
 github.com/solodyagin/outgate-sdk v0.0.0-20261221104404-be805e170f9e h1:WYjGbkcxvOcgMJBM6LxQJm619Nrl1pk9rFEvRebgmE0=
 github.com/solodyagin/outgate-sdk v0.0.0-20261221104404-be805e170f9e/go.mod h1:Ex3dZl9XlXuOz2s+jiMIPFI7KrouqEuL9oidVG226zg=
+github.com/solodyagin/outgate-sdk v0.0.0-20261221203255-bd5635b470d0 h1:miIFk0Z5Z66retSZAfPaEa5ASr+vq7Lg8f5N2FAaWWc=
+github.com/solodyagin/outgate-sdk v0.0.0-20261221203255-bd5635b470d0/go.mod h1:Ex3dZl9XlXuOz2s+jiMIPFI7KrouqEuL9oidVG226zg=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.uber.org/mock v0.5.2 h1:LbtPTcP8A5k9WPXj54PPPbjcI4Y6lhyOZXn+VS7wNko=

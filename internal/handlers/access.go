@@ -93,6 +93,32 @@ func unauthenticated(w http.ResponseWriter) {
 
 func (a *Access) authenticate(r *http.Request) (delegation.User, time.Time, int) {
 	bad := func(status int) (delegation.User, time.Time, int) { return delegation.User{}, time.Time{}, status }
+	user, id, status := a.verifyAccessToken(r)
+	if status != http.StatusOK {
+		return bad(status)
+	}
+	until, err := a.check(r.Context(), id)
+	if errors.Is(err, delivery.ErrForbidden) {
+		return bad(http.StatusForbidden)
+	}
+	if err != nil {
+		return bad(http.StatusServiceUnavailable)
+	}
+	for _, bound := range []time.Time{a.until, id.ExpiresAt} {
+		if bound.Before(until) {
+			until = bound
+		}
+	}
+	if !time.Now().Before(until) {
+		return bad(http.StatusServiceUnavailable)
+	}
+	return user, until, http.StatusOK
+}
+
+func (a *Access) verifyAccessToken(r *http.Request) (delegation.User, delegation.Identity, int) {
+	bad := func(status int) (delegation.User, delegation.Identity, int) {
+		return delegation.User{}, delegation.Identity{}, status
+	}
 	values := r.Header.Values("Authorization")
 	if len(values) != 1 || len(values[0]) > 7+delegation.MaxTokenBytes {
 		return bad(http.StatusUnauthorized)
@@ -125,26 +151,11 @@ func (a *Access) authenticate(r *http.Request) (delegation.User, time.Time, int)
 	if err != nil {
 		return bad(http.StatusUnauthorized)
 	}
-	until, err := a.check(r.Context(), delegation.Identity{
+	return user, delegation.Identity{
 		Issuer: claims.Issuer, Subject: claims.Subject, Actor: claims.ClientID, Target: "demo",
 		KeyID: "access-1", SessionID: claims.SessionID, TokenID: claims.ID,
 		IssuedAt: claims.IssuedAt.Time, ExpiresAt: claims.ExpiresAt.Time,
-	})
-	if errors.Is(err, delivery.ErrForbidden) {
-		return bad(http.StatusForbidden)
-	}
-	if err != nil {
-		return bad(http.StatusServiceUnavailable)
-	}
-	for _, bound := range []time.Time{a.until, claims.ExpiresAt.Time} {
-		if bound.Before(until) {
-			until = bound
-		}
-	}
-	if !time.Now().Before(until) {
-		return bad(http.StatusServiceUnavailable)
-	}
-	return user, until, http.StatusOK
+	}, http.StatusOK
 }
 
 func accessID(value string) bool {

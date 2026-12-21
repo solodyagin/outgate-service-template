@@ -1,7 +1,8 @@
 # Зависимости и проверки
 
-Шаблон закрепляет опубликованный SDK `v0.0.0-20261221104404-be805e170f9e`
-с opt-in общим handler публичной и подписанной доставки. Прежние проверки актуального допуска исходящего HTTPS сохранены.
+Шаблон закрепляет опубликованный SDK `v0.0.0-20261221203255-bd5635b470d0`.
+Общий handler публичной и подписанной доставки поддерживает явную привязку
+браузерного JWT к SSE и завершение потока при отзыве сессии.
 Тесты регистрации QUIC используют уже закреплённый quic-go напрямую.
 Gateway закрепляет SDK независимо. Это промежуточный pseudo-version для
 разработки, не обещанный SemVer release готового boilerplate. SDK импортируется
@@ -11,7 +12,8 @@ Gateway закрепляет SDK независимо. Это промежуто
 
 | Собранный модуль | Версия | Лицензия |
 |---|---|---|
-| github.com/solodyagin/outgate-sdk | v0.0.0-20261221104404-be805e170f9e | MIT |
+| github.com/solodyagin/outgate-sdk | v0.0.0-20261221203255-bd5635b470d0 | MIT |
+| github.com/golang-jwt/jwt/v5 | v5.4.0 | MIT |
 | github.com/quic-go/quic-go | v0.65.0 | MIT |
 | github.com/quic-go/qpack | v0.6.0 | MIT |
 | golang.org/x/crypto | v0.60.0 | BSD-3-Clause |
@@ -31,10 +33,8 @@ Gateway закрепляет SDK независимо. Это промежуто
 Версии и checksums закреплены в go.mod/go.sum. [SBOM](sbom.cdx.json) описывает
 compiled test inventory Linux/Windows amd64 и Go1.27.5, не аттестацию release binary.
 Уведомления о лицензиях сохранены в [third-party](third-party/); Go notice совпадает
-с ранее сохранённым notice той же версии в SDK. SQLite replay теперь входит в
-compiled inventory: Linux14 modules, Windows15, union16. Версии новых compiled
-modules сохраняют версии из прежнего SDK graph; обновлён только SDK pin,
-остальные module versions не менялись. Для modernc SQLite/libc/memory сохранены также вложенные third-party
+с ранее сохранённым notice той же версии в SDK. В текущем обновлении изменился
+только SDK pin. Для modernc SQLite/libc/memory сохранены также вложенные third-party
 notices. Bootstrap использует SDK SQLite с explicit initialization и recovery
 barrier; произвольный ReplayStore interface по-прежнему не доказывает durability.
 

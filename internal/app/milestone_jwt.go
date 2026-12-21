@@ -20,6 +20,7 @@ type milestoneJWT struct {
 	AccessKey     []byte `json:"access_key"`
 	DelegationKey []byte `json:"delegation_key"`
 	JWKSURL       string `json:"jwks_url"`
+	BrowserSSE    bool   `json:"browser_sse,omitempty"`
 }
 
 func (c *milestoneJWT) valid(raw json.RawMessage, until time.Time) bool {
@@ -28,7 +29,11 @@ func (c *milestoneJWT) valid(raw json.RawMessage, until time.Time) bool {
 		return false
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || len(fields) != 3 || fields["issuer"] == nil || fields["access_key"] == nil ||
+	expected := 3
+	if c.BrowserSSE {
+		expected++
+	}
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != expected || c.BrowserSSE != (fields["browser_sse"] != nil) || fields["issuer"] == nil || fields["access_key"] == nil ||
 		(c.JWKSURL == "" && fields["delegation_key"] == nil) || (c.JWKSURL != "" && fields["jwks_url"] == nil) {
 		return false
 	}
