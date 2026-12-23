@@ -155,6 +155,8 @@ MIT. См. [LICENSE](LICENSE). Лицензии зависимостей — в 
 проверки delegation JWT. Обе ветки проверяют отзывы и требуют роль `reader`.
 Параметр provision-demo `-browser-sse` включает `GET /protected/events`. Сервис
 привязывает проверенный браузерный JWT к SSE-потоку и завершает его при отзыве
-сессии или истечении допуска. Используйте тот же Bearer JWT в заголовке `fetch`.
+сессии или истечении допуска. Стенд допускает два потока на проверенную пару
+`issuer` и `sid` и восемь на экземпляр. При исчерпании квоты клиент получает
+`429` с `Retry-After: 1`. Используйте тот же Bearer JWT в заголовке `fetch`.
 [Инструкция к loopback-стенду](https://github.com/solodyagin/outgate/blob/main/docs/public-http-milestone.md).
 Default production/development CLI по-прежнему закрыты; standalone local-режим сохранён.

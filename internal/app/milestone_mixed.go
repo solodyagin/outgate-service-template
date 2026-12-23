@@ -190,7 +190,7 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 		},
 	}
 	if c.JWT != nil && c.JWT.BrowserSSE {
-		renewal, err := delivery.NewSecurityRenewal(delivery.RenewalOptions{MaxActive: 8})
+		renewal, err := delivery.NewSecurityRenewal(delivery.RenewalOptions{MaxActive: 8, MaxPerPublicSession: 2})
 		if err != nil {
 			return err
 		}
