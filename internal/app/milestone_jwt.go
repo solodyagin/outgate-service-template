@@ -16,11 +16,12 @@ import (
 )
 
 type milestoneJWT struct {
-	Issuer        string `json:"issuer"`
-	AccessKey     []byte `json:"access_key"`
-	DelegationKey []byte `json:"delegation_key"`
-	JWKSURL       string `json:"jwks_url"`
-	BrowserSSE    bool   `json:"browser_sse,omitempty"`
+	Issuer           string `json:"issuer"`
+	AccessKey        []byte `json:"access_key"`
+	DelegationKey    []byte `json:"delegation_key"`
+	JWKSURL          string `json:"jwks_url"`
+	BrowserSSE       bool   `json:"browser_sse,omitempty"`
+	BrowserWebSocket bool   `json:"browser_websocket,omitempty"`
 }
 
 func (c *milestoneJWT) valid(raw json.RawMessage, until time.Time) bool {
@@ -33,7 +34,11 @@ func (c *milestoneJWT) valid(raw json.RawMessage, until time.Time) bool {
 	if c.BrowserSSE {
 		expected++
 	}
+	if c.BrowserWebSocket {
+		expected++
+	}
 	if json.Unmarshal(raw, &fields) != nil || len(fields) != expected || c.BrowserSSE != (fields["browser_sse"] != nil) || fields["issuer"] == nil || fields["access_key"] == nil ||
+		c.BrowserWebSocket != (fields["browser_websocket"] != nil) ||
 		(c.JWKSURL == "" && fields["delegation_key"] == nil) || (c.JWKSURL != "" && fields["jwks_url"] == nil) {
 		return false
 	}

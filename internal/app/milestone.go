@@ -110,6 +110,9 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 		if c.JWT.BrowserSSE {
 			paths = append(paths, handlers.BrowserEventsPath)
 		}
+		if c.JWT.BrowserWebSocket {
+			paths = append(paths, handlers.BrowserSocketPath)
+		}
 	}
 	if r.Validate() != nil || r.ServiceID != "demo" || r.InstanceID != "demo-1" || r.Version != "1.0.0" || !slices.Equal(r.Paths, paths) || r.PathMode != "preserve" || r.RewriteMountHeaders || !r.ReadinessCheckConfigured || r.CredentialGeneration != nil {
 		return c, "", ErrMilestone

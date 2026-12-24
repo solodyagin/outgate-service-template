@@ -30,6 +30,7 @@ func NewWithAccess(ready func() bool, access *Access) http.Handler {
 	mux.HandleFunc("GET /protected", access.protected)
 	if access != nil {
 		mux.HandleFunc("GET "+BrowserEventsPath, browserEvents)
+		mux.HandleFunc("GET "+BrowserSocketPath, browserSocket)
 	}
 	return mux
 }

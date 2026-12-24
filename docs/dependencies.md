@@ -1,8 +1,10 @@
 # Зависимости и проверки
 
-Шаблон закрепляет опубликованный SDK `v0.0.0-20261223073701-42a807c6b68e`.
+Шаблон закрепляет опубликованный SDK `v0.0.0-20261224102443-784cb2198868`.
 Общий handler публичной и подписанной доставки поддерживает привязку
-браузерного JWT к SSE, завершение потока при отзыве и квоту по `issuer` и `sid`.
+браузерного JWT к SSE и WebSocket, закрытие при отзыве и квоту по `issuer` и `sid`.
+Эхо-маршрут WebSocket использует Gorilla WebSocket с работающим `http.Hijacker`
+и лимитом входящего сообщения 1 КиБ.
 Тесты регистрации QUIC используют уже закреплённый quic-go напрямую.
 Gateway закрепляет SDK независимо. Это промежуточный pseudo-version для
 разработки, не обещанный SemVer release готового boilerplate. SDK импортируется
@@ -12,8 +14,9 @@ Gateway закрепляет SDK независимо. Это промежуто
 
 | Собранный модуль | Версия | Лицензия |
 |---|---|---|
-| github.com/solodyagin/outgate-sdk | v0.0.0-20261223073701-42a807c6b68e | MIT |
+| github.com/solodyagin/outgate-sdk | v0.0.0-20261224102443-784cb2198868 | MIT |
 | github.com/golang-jwt/jwt/v5 | v5.4.0 | MIT |
+| github.com/gorilla/websocket | v1.5.3 | BSD-2-Clause |
 | github.com/quic-go/quic-go | v0.65.0 | MIT |
 | github.com/quic-go/qpack | v0.6.0 | MIT |
 | golang.org/x/crypto | v0.60.0 | BSD-3-Clause |

@@ -4,8 +4,9 @@ go 1.27.5
 
 require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
+	github.com/gorilla/websocket v1.5.3
 	github.com/quic-go/quic-go v0.65.0
-	github.com/solodyagin/outgate-sdk v0.0.0-20261223073701-42a807c6b68e
+	github.com/solodyagin/outgate-sdk v0.0.0-20261224102443-784cb2198868
 )
 
 require (

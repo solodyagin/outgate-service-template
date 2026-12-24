@@ -11,8 +11,8 @@ import (
 
 const BrowserEventsPath = "/protected/events"
 
-// AuthenticateEvents binds the verified browser JWT for SDK renewal.
-func (a *Access) AuthenticateEvents(r *http.Request) error {
+// AuthenticateSession binds the verified browser JWT for SDK renewal.
+func (a *Access) AuthenticateSession(r *http.Request) error {
 	user, identity, status := a.verifyAccessToken(r)
 	switch status {
 	case http.StatusOK:
