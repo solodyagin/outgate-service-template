@@ -189,8 +189,9 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			return until, err
 		},
 	}
+	var renewal *delivery.SecurityRenewal
 	if c.JWT != nil && (c.JWT.BrowserSSE || c.JWT.BrowserWebSocket) {
-		renewal, err := delivery.NewSecurityRenewal(delivery.RenewalOptions{MaxActive: 8, MaxPerPublicSession: 2})
+		renewal, err = delivery.NewSecurityRenewal(delivery.RenewalOptions{MaxActive: 8, MaxPerPublicSession: 2})
 		if err != nil {
 			return err
 		}
@@ -217,7 +218,11 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 	if err != nil {
 		return err
 	}
-	return tunnel.Run(ctx)
+	runErr := tunnel.Run(ctx)
+	if renewal.Active() != 0 {
+		return errors.Join(runErr, errors.New("service: public session slots remained in use after tunnel cleanup"))
+	}
+	return runErr
 }
 
 func (c mixedMilestoneConfig) gatewayPeer(peer *tls.ConnectionState) bool {
