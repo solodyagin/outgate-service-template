@@ -229,13 +229,17 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 	}
 	bound := bindReplay(config.TransportSecurity{QUIC: q, ValidUntil: hard}, "outgate:recipient:demo", store, authorities)
 	bound.access = access
-	tunnel, err = NewTunnel(bound)
+	if c.WSS {
+		tunnel, err = newMilestoneWSSTunnel(bound, c, mixed.gatewayPeer)
+	} else {
+		tunnel, err = NewTunnel(bound)
+	}
 	if err != nil {
 		return err
 	}
 	runErr := tunnel.Run(ctx)
 	if renewal.Active() != 0 {
-		return errors.Join(runErr, errors.New("service: public session slots remained in use after tunnel cleanup"))
+		return errors.Join(runErr, milestoneStageFailure("public session slot cleanup"))
 	}
 	return runErr
 }

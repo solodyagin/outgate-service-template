@@ -35,6 +35,7 @@ var ErrMilestone = errors.New("service: HTTP milestone unavailable")
 
 type milestoneConfig struct {
 	ArtifactDigest  string                `json:"artifact_digest"`
+	WSS             bool                  `json:"wss,omitempty"`
 	Profile         string                `json:"profile"`
 	Address         string                `json:"address"`
 	Endpoint        string                `json:"revocation_endpoint"`
@@ -91,7 +92,11 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 			return c, "", ErrMilestone
 		}
 	case protectedMilestoneProfile:
-		if len(fields) != 12 || !c.Mixed.valid(fields["mixed"], c.RevocationEpoch, c.GrantID) || !c.JWT.valid(fields["jwt"], c.ValidUntil) {
+		expectedFields := 12
+		if c.WSS {
+			expectedFields++
+		}
+		if len(fields) != expectedFields || !c.Mixed.valid(fields["mixed"], c.RevocationEpoch, c.GrantID) || !c.JWT.valid(fields["jwt"], c.ValidUntil) {
 			return c, "", ErrMilestone
 		}
 	default:
@@ -133,6 +138,10 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 	stage := "credentials"
 	defer func() {
 		if failure != nil {
+			var stageFailure milestoneStageFailure
+			if errors.As(failure, &stageFailure) {
+				stage = stageFailure.Error()
+			}
 			failure = fmt.Errorf("%w: %s", ErrMilestone, stage)
 		}
 	}()
