@@ -131,14 +131,19 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 		return milestoneCredentialLease(ctx, hard, publicTargets, check)
 	}
 	var tunnel *Tunnel
-	admit := func(ctx context.Context, targets []revocation.CredentialEntry) (time.Time, error) {
+	admit := func(ctx context.Context, targets []revocation.CredentialEntry, duringDrain bool) (time.Time, error) {
+		available := func(status client.ClientStatus) bool {
+			return status.Connected && (status.State == sessionstate.Ready ||
+				duringDrain && status.State == sessionstate.Draining && status.LastErrorCode != client.SecurityFailure)
+		}
 		before := tunnel.Status()
-		if !before.Connected || before.State != sessionstate.Ready || store.Ready(ctx) != nil {
+		if !available(before) || store.Ready(ctx) != nil {
 			return time.Time{}, delivery.ErrUnavailable
 		}
 		until, err := milestoneCredentialLease(ctx, hard, targets, check)
 		after := tunnel.Status()
-		if err != nil || !after.Connected || after.State != sessionstate.Ready || after.ConnectedSince != before.ConnectedSince || after.ReadySince != before.ReadySince {
+		if err != nil || !available(after) || after.ConnectedSince != before.ConnectedSince ||
+			after.State == sessionstate.Ready && after.ReadySince != before.ReadySince {
 			if errors.Is(err, revocation.ErrCredentialRevoked) {
 				return time.Time{}, delivery.ErrForbidden
 			}
@@ -156,7 +161,11 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			if err != nil {
 				return delivery.Binding{}, time.Time{}, err
 			}
-			until, err := admit(ctx, publicTargets)
+			// These routes run a separate one-shot authentication gate before
+			// dispatch. The shared Authorize callback also renews open streams.
+			duringDrain := c.JWT != nil && (c.JWT.BrowserWebSocket && expected.Prefix == handlers.BrowserSocketPath ||
+				c.JWT.BrowserSSE && expected.Prefix == handlers.BrowserEventsPath)
+			until, err := admit(ctx, publicTargets, duringDrain)
 			return expected, until, err
 		}},
 		Prepare: func(ctx context.Context, peer *tls.ConnectionState, meta httpsig.Request) (delivery.Key, delivery.Binding, error) {
@@ -167,7 +176,7 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			if err != nil {
 				return delivery.Key{}, delivery.Binding{}, err
 			}
-			if _, err := admit(ctx, signedTargets); err != nil {
+			if _, err := admit(ctx, signedTargets, false); err != nil {
 				return delivery.Key{}, delivery.Binding{}, err
 			}
 			return key, expected, nil
@@ -178,7 +187,7 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			if err != nil || verified.Binding() != expected || user != (expected.Prefix == "/protected") {
 				return time.Time{}, delivery.ErrForbidden
 			}
-			until, err := admit(ctx, signedTargets)
+			until, err := admit(ctx, signedTargets, false)
 			if err != nil || !user {
 				return until, err
 			}
@@ -196,7 +205,13 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			return err
 		}
 		incoming.Public.Session = &delivery.PublicSessionConfig{
-			Renewal: renewal, Authenticate: access.AuthenticateSession, CheckUser: users.CheckUser,
+			Renewal: renewal, CheckUser: users.CheckUser,
+			Authenticate: func(r *http.Request) error {
+				if tunnel.Status().State != sessionstate.Ready {
+					return delivery.ErrUnavailable
+				}
+				return access.AuthenticateSession(r)
+			},
 		}
 		if c.JWT.BrowserSSE {
 			incoming.Public.Session.Paths = []string{handlers.BrowserEventsPath}

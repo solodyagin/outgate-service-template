@@ -113,7 +113,8 @@ func (r *Tunnel) Run(ctx context.Context) error {
 		defer cancel()
 		return errors.Join(err, r.sdk.Close(shutdown))
 	}
-	watchCtx, stopWatch := context.WithCancel(ctx)
+	// Accepted streams still require fresh authority while SDK Close drains.
+	watchCtx, stopWatch := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopWatch()
 	watchResult, runResult := make(chan error, 1), make(chan error, 1)
 	go func() { watchResult <- r.watch(watchCtx) }()
@@ -137,6 +138,17 @@ func (r *Tunnel) Run(ctx context.Context) error {
 	}
 	if !watched {
 		watchErr = <-watchResult
+	}
+	if ctx.Err() == context.Canceled {
+		// Close's deadline is an expected force boundary on process shutdown.
+		// Run was joined above. Preserve security and other cleanup failures.
+		timeout := &client.Error{Code: client.ShutdownTimeout}
+		if errors.Is(runErr, timeout) {
+			runErr = nil
+		}
+		if closeErr == context.DeadlineExceeded || errors.Is(closeErr, timeout) {
+			closeErr = nil
+		}
 	}
 	return errors.Join(runErr, closeErr, watchErr)
 }

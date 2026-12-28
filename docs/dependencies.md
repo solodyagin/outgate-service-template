@@ -1,6 +1,6 @@
 # Зависимости и проверки
 
-Шаблон закрепляет опубликованный SDK `v0.0.0-20261224102443-784cb2198868`.
+Шаблон закрепляет опубликованный SDK `v0.0.0-20261228075102-e01926791ebf`.
 Общий handler публичной и подписанной доставки поддерживает привязку
 браузерного JWT к SSE и WebSocket, закрытие при отзыве и квоту по `issuer` и `sid`.
 Эхо-маршрут WebSocket использует Gorilla WebSocket с работающим `http.Hijacker`
@@ -14,7 +14,7 @@ Gateway закрепляет SDK независимо. Это промежуто
 
 | Собранный модуль | Версия | Лицензия |
 |---|---|---|
-| github.com/solodyagin/outgate-sdk | v0.0.0-20261224102443-784cb2198868 | MIT |
+| github.com/solodyagin/outgate-sdk | v0.0.0-20261228075102-e01926791ebf | MIT |
 | github.com/golang-jwt/jwt/v5 | v5.4.0 | MIT |
 | github.com/gorilla/websocket | v1.5.3 | BSD-2-Clause |
 | github.com/quic-go/quic-go | v0.65.0 | MIT |
