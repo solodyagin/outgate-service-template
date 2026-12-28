@@ -5,12 +5,16 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
 	"net/url"
 	"os"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/solodyagin/outgate-sdk/client"
 	"github.com/solodyagin/outgate-sdk/delivery"
 	v1 "github.com/solodyagin/outgate-sdk/protocol/v1"
@@ -80,13 +84,68 @@ func (c *milestoneWSSClient) Run(ctx context.Context) error {
 		close(c.done)
 	}()
 	defer c.handler.Shutdown(context.Background())
+
+	const minBackoff, maxBackoff = 250 * time.Millisecond, 30 * time.Second
+	backoff := minBackoff
+	var previousSession string
+	for connect.Err() == nil {
+		attempt, stop := context.WithTimeout(connect, 10*time.Second)
+		carrier, mux, err := c.dial(attempt)
+		stop()
+		if err == nil {
+			_, ack := carrier.Registration()
+			if ack.SessionID == previousSession {
+				carrier.Abort()
+				mux.Wait()
+				err = v1.ErrProtocol
+			} else {
+				previousSession = ack.SessionID
+				var wasReady bool
+				wasReady, err = c.serve(connect, carrier, mux, ack)
+				if wasReady {
+					backoff = minBackoff
+				}
+			}
+		}
+
+		code, retry := wssFailure(err)
+		c.mu.Lock()
+		stopping := c.closed || connect.Err() != nil
+		if !stopping {
+			c.status.LastErrorCode = code
+		}
+		c.mu.Unlock()
+		if stopping {
+			return nil
+		}
+		if !retry {
+			return &client.Error{Code: code}
+		}
+
+		delay := backoff/2 + rand.N(backoff/2+1)
+		timer := time.NewTimer(delay)
+		select {
+		case <-connect.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
+		backoff = min(maxBackoff, 2*backoff)
+	}
+	return nil
+}
+
+func (c *milestoneWSSClient) dial(connect context.Context) (*wss.Carrier, *wss.Mux, error) {
+	if _, err := c.checkSecurity(connect); err != nil {
+		return nil, nil, ErrSecurityState
+	}
 	snapshot, err := c.q.Credentials(connect)
 	if err != nil {
-		return err
+		return nil, nil, ErrSecurityState
 	}
 	defer clear(snapshot.Credential)
 	if snapshot.Generation == 0 {
-		return ErrSecurityState
+		return nil, nil, ErrSecurityState
 	}
 	reg := c.q.Register
 	generation := v1.U64(snapshot.Generation)
@@ -106,32 +165,87 @@ func (c *milestoneWSSClient) Run(ctx context.Context) error {
 	carrier, err := wss.Dial(connect, c.url, tlsConfig, string(snapshot.Credential), reg)
 	clear(snapshot.Credential)
 	if err != nil {
-		return milestoneStageFailure("WSS registration")
+		return nil, nil, err
 	}
-	defer carrier.Close()
 	deadline, err := c.checkSecurity(connect)
-	if err != nil {
-		return err
+	if err != nil || connect.Err() != nil {
+		_ = carrier.Close()
+		return nil, nil, ErrSecurityState
 	}
 	mux, err := wss.NewMux(carrier, sessionstate.Service, deadline, c.handler)
 	if err != nil {
-		return milestoneStageFailure("WSS session startup")
+		_ = carrier.Close()
+		return nil, nil, err
 	}
-	defer mux.Wait()
-	defer mux.Close()
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return nil
-	}
-	c.mux = mux
-	c.status.ConnectedSince = time.Now()
-	c.mu.Unlock()
-	_, ack := carrier.Registration()
-	return c.control(mux, ack)
+	return carrier, mux, nil
 }
 
-func (c *milestoneWSSClient) control(mux *wss.Mux, ack v1.RegisterAck) error {
+func (c *milestoneWSSClient) serve(ctx context.Context, carrier *wss.Carrier, mux *wss.Mux, ack v1.RegisterAck) (bool, error) {
+	c.mu.Lock()
+	stopping := c.closed || ctx.Err() != nil
+	if !stopping {
+		c.mux = mux
+		c.status.ConnectedSince = time.Now()
+		c.status.LastErrorCode = ""
+	}
+	c.mu.Unlock()
+
+	var wasReady bool
+	var err error
+	if !stopping {
+		wasReady, err = c.control(mux, ack)
+		if cause := carrier.Err(); cause != nil {
+			err = cause
+		}
+	}
+	_ = mux.Close()
+	mux.Wait()
+	c.mu.Lock()
+	c.mux = nil
+	c.status.State = sessionstate.Connecting
+	c.status.Connected = false
+	c.status.ConnectedSince = time.Time{}
+	c.status.ReadySince = time.Time{}
+	c.mu.Unlock()
+	return wasReady, err
+}
+
+// Only known transient failures can start another WSS connection. The pinned
+// SDK does not expose the HTTP status of a rejected Upgrade.
+func wssFailure(err error) (client.Code, bool) {
+	var rejection *wss.Rejection
+	var closeFrame *websocket.CloseError
+	var certificate *tls.CertificateVerificationError
+	var network *net.OpError
+	switch {
+	case errors.Is(err, ErrSecurityState), errors.Is(err, sessionstate.ErrSecurity), errors.As(err, &certificate):
+		return client.SecurityFailure, false
+	case errors.As(err, &rejection):
+		if rejection.Nack.Retryable {
+			return client.TransportFailure, true
+		}
+		return client.ProtocolFailure, false
+	case errors.As(err, &closeFrame):
+		switch closeFrame.Code {
+		case 4003:
+			return client.SecurityFailure, false
+		case websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseAbnormalClosure,
+			websocket.CloseInternalServerErr, websocket.CloseServiceRestart, websocket.CloseTryAgainLater:
+			return client.TransportFailure, true
+		default:
+			return client.ProtocolFailure, false
+		}
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF),
+		errors.Is(err, context.DeadlineExceeded), errors.Is(err, sessionstate.ErrTimeout):
+		return client.TransportFailure, true
+	case errors.As(err, &network):
+		return client.TransportFailure, network.Op == "dial" || network.Op == "read" || network.Op == "write"
+	default:
+		return client.ProtocolFailure, false
+	}
+}
+
+func (c *milestoneWSSClient) control(mux *wss.Mux, ack v1.RegisterAck) (bool, error) {
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	var nextProbe, nextStatus time.Time
@@ -139,11 +253,11 @@ func (c *milestoneWSSClient) control(mux *wss.Mux, ack v1.RegisterAck) error {
 	for {
 		select {
 		case <-mux.Done():
-			return nil
+			return reported, nil
 		case now := <-tick.C:
 			snap := mux.Snapshot()
 			if snap.Phase == sessionstate.Closed {
-				return nil
+				return reported, nil
 			}
 			if snap.Phase == sessionstate.Draining {
 				_ = mux.UnregisterIfIdle()
@@ -152,19 +266,16 @@ func (c *milestoneWSSClient) control(mux *wss.Mux, ack v1.RegisterAck) error {
 			if !now.Before(nextProbe) {
 				err := mux.Probe(context.Background(), c.q.Session.ReadinessCheck)
 				if err != nil && !errors.Is(err, sessionstate.ErrState) {
-					if errors.Is(err, sessionstate.ErrTimeout) {
-						return nil
-					}
-					return milestoneStageFailure("WSS readiness")
+					return reported, err
 				}
 				nextProbe = now.Add(time.Duration(ack.Readiness.IntervalMS) * time.Millisecond)
 			}
 			if !now.Before(nextStatus) || (!reported && snap.LocalReady) {
 				if err := mux.PublishStatus(); err != nil {
-					if errors.Is(err, sessionstate.ErrState) || errors.Is(err, sessionstate.ErrTimeout) {
-						return nil
+					if errors.Is(err, sessionstate.ErrState) && mux.Snapshot().Phase == sessionstate.Draining {
+						continue
 					}
-					return milestoneStageFailure("WSS status")
+					return reported, err
 				}
 				nextStatus = now.Add(time.Duration(ack.Timeouts.StatusIntervalMS) * time.Millisecond)
 			}
@@ -229,8 +340,11 @@ func (c *milestoneWSSClient) Close(ctx context.Context) error {
 	c.mu.Lock()
 	c.closed = true
 	mux, running := c.mux, c.running
-	if mux == nil && c.connect != nil {
+	if c.connect != nil {
 		c.connect()
+	}
+	if !running {
+		c.status.State = sessionstate.Closed
 	}
 	c.mu.Unlock()
 	if !running {
@@ -260,10 +374,11 @@ func (c *milestoneWSSClient) Revoke() {
 	c.status.LastErrorCode = client.SecurityFailure
 	c.closed = true
 	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if mux != nil {
 		mux.Revoke()
-	} else if cancel != nil {
-		cancel()
 	}
 }
 
