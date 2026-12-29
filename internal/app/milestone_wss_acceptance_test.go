@@ -7,10 +7,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -119,5 +122,60 @@ func TestMixedTransportWSSPeer(t *testing.T) {
 	}()
 	if err := tunnel.Run(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMilestoneWSSUpgradeRetry(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		statuses []int
+	}{
+		{"overload then denial", []int{http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusForbidden}},
+		{"authentication rejected", []int{http.StatusUnauthorized}},
+		{"access denied", []int{http.StatusForbidden}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := credentialSourceSetup(t)
+			var attempts atomic.Int32
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.URL.Path != "/tunnel" ||
+					r.Header.Get("Sec-WebSocket-Protocol") != "outgate.tunnel.v1" {
+					t.Error("unexpected WSS request")
+				}
+				index := int(attempts.Add(1) - 1)
+				if index >= len(test.statuses) {
+					t.Error("retried after terminal refusal")
+					index = len(test.statuses) - 1
+				}
+				w.WriteHeader(test.statuses[index])
+			}))
+			server.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert,
+				Certificates: []tls.Certificate{fixture.serverCertificate}, ClientCAs: fixture.roots}
+			server.StartTLS()
+			defer server.Close()
+
+			var unused atomic.Int32
+			config := preparedTunnel(t, &unused)
+			config.QUIC.ServerRoots = fixture.roots
+			config.QUIC.ServerName = "127.0.0.1"
+			config.Incoming.NativeExpiry = true
+			config.QUIC.Credentials = func(context.Context) (client.CredentialSnapshot, error) {
+				return client.CredentialSnapshot{Certificate: fixture.syncConfig.Certificate,
+					Credential: []byte("grant.test-secret"), Generation: 1}, nil
+			}
+			tunnel, err := newMilestoneWSSTunnel(config, milestoneConfig{Endpoint: server.URL}, func(state *tls.ConnectionState) bool {
+				return state.VerifiedChains[0][0].Equal(fixture.serverCertificate.Leaf)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			err = tunnel.Run(ctx)
+			var failure *client.Error
+			if !errors.As(err, &failure) || failure.Code != client.SecurityFailure || int(attempts.Load()) != len(test.statuses) {
+				t.Fatalf("got %v after %d attempts, want security failure after %d", err, attempts.Load(), len(test.statuses))
+			}
+		})
 	}
 }

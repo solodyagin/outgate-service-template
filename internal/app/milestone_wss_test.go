@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"testing"
 
 	"github.com/gorilla/websocket"
@@ -30,7 +31,12 @@ func TestMilestoneWSSFailurePolicy(t *testing.T) {
 		{"failed TLS verification", &tls.CertificateVerificationError{Err: errors.New("test certificate mismatch")}, client.SecurityFailure, false},
 		{"peer rejected TLS authentication", &net.OpError{Op: "remote error", Err: errors.New("TLS certificate required")}, client.TransportFailure, false},
 		{"incompatible registration", &wss.Rejection{Nack: v1.RegisterNack{Code: "unsupported_protocol_version"}}, client.ProtocolFailure, false},
-		{"unauthenticated upgrade", websocket.ErrBadHandshake, client.ProtocolFailure, false},
+		{"upgrade rate limited", &wss.UpgradeError{StatusCode: http.StatusTooManyRequests}, client.TransportFailure, true},
+		{"upgrade unavailable", &wss.UpgradeError{StatusCode: http.StatusServiceUnavailable}, client.TransportFailure, true},
+		{"unauthenticated upgrade", &wss.UpgradeError{StatusCode: http.StatusUnauthorized}, client.SecurityFailure, false},
+		{"forbidden upgrade", &wss.UpgradeError{StatusCode: http.StatusForbidden}, client.SecurityFailure, false},
+		{"unsupported upgrade", &wss.UpgradeError{StatusCode: http.StatusBadRequest}, client.ProtocolFailure, false},
+		{"malformed handshake", websocket.ErrBadHandshake, client.ProtocolFailure, false},
 		{"invalid WSS frame", &websocket.CloseError{Code: 4004}, client.ProtocolFailure, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

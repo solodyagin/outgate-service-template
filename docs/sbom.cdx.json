@@ -285,8 +285,8 @@
     {
       "type": "library",
       "name": "github.com/solodyagin/outgate-sdk",
-      "version": "v0.0.0-20261228081850-aa3182890ea2",
-      "purl": "pkg:golang/github.com/solodyagin/outgate-sdk@v0.0.0-20261228081850-aa3182890ea2",
+      "version": "v0.0.0-20261229115257-b0fd5805b4d8",
+      "purl": "pkg:golang/github.com/solodyagin/outgate-sdk@v0.0.0-20261229115257-b0fd5805b4d8",
       "licenses": [
         {
           "license": {
@@ -297,11 +297,11 @@
       "properties": [
         {
           "name": "outgate:go:sum",
-          "value": "h1:jRC8CF02vemwsZuRedqV9NEoH1src2yWthNJBdu3L5k="
+          "value": "h1:RUuXPJGpglwNpu5rRfyn/lsMgBK864bjBs+oqy/2JpM="
         },
         {
           "name": "outgate:license:file",
-          "value": "third-party/github.com_solodyagin_outgate-sdk-v0.0.0-20261228081850-aa3182890ea2.LICENSE"
+          "value": "third-party/github.com_solodyagin_outgate-sdk-v0.0.0-20261229115257-b0fd5805b4d8.LICENSE"
         },
         {
           "name": "outgate:platform",

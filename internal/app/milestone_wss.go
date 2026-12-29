@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"slices"
@@ -210,9 +211,9 @@ func (c *milestoneWSSClient) serve(ctx context.Context, carrier *wss.Carrier, mu
 	return wasReady, err
 }
 
-// Only known transient failures can start another WSS connection. The pinned
-// SDK does not expose the HTTP status of a rejected Upgrade.
+// Only known transient failures can start another WSS connection.
 func wssFailure(err error) (client.Code, bool) {
+	var upgrade *wss.UpgradeError
 	var rejection *wss.Rejection
 	var closeFrame *websocket.CloseError
 	var certificate *tls.CertificateVerificationError
@@ -220,6 +221,15 @@ func wssFailure(err error) (client.Code, bool) {
 	switch {
 	case errors.Is(err, ErrSecurityState), errors.Is(err, sessionstate.ErrSecurity), errors.As(err, &certificate):
 		return client.SecurityFailure, false
+	case errors.As(err, &upgrade):
+		switch upgrade.StatusCode {
+		case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+			return client.TransportFailure, true
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return client.SecurityFailure, false
+		default:
+			return client.ProtocolFailure, false
+		}
 	case errors.As(err, &rejection):
 		if rejection.Nack.Retryable {
 			return client.TransportFailure, true
