@@ -23,10 +23,11 @@ var (
 // or successful TLS handshake alone cannot grant readiness. Its returned lease
 // must be current and at most five seconds when the check completes.
 type TunnelConfig struct {
-	outgoing *client.ServiceHTTPConfig
-	access   *handlers.Access
-	QUIC     client.QUICConfig
-	Incoming delivery.HandlerConfig
+	outgoing       *client.ServiceHTTPConfig
+	access         *handlers.Access
+	uploadInstance string
+	QUIC           client.QUICConfig
+	Incoming       delivery.HandlerConfig
 	// RuntimeAuthority is bound only after owned replay bootstrap supplies its store.
 	// Lookup remains a mandatory independent current authority provider.
 	RuntimeAuthority *delivery.RuntimeAuthorityConfig
@@ -81,9 +82,9 @@ func NewTunnel(c TunnelConfig) (*Tunnel, error) {
 		QUIC:             &c.QUIC,
 		ServiceHTTP:      c.outgoing,
 		IncomingDelivery: &c.Incoming,
-		Handler: handlers.NewWithAccess(func() bool {
+		Handler: c.applicationHandler(func() bool {
 			return r.sdk.Status().State == sessionstate.Ready
-		}, c.access),
+		}),
 	})
 	if err != nil {
 		return nil, ErrTunnelConfig

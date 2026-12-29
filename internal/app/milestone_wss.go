@@ -21,7 +21,6 @@ import (
 	v1 "github.com/solodyagin/outgate-sdk/protocol/v1"
 	"github.com/solodyagin/outgate-sdk/sessionstate"
 	"github.com/solodyagin/outgate-sdk/transport/wss"
-	"github.com/solodyagin/outgate-service-template/internal/handlers"
 )
 
 type milestoneWSSClient struct {
@@ -55,9 +54,9 @@ func newMilestoneWSSTunnel(c TunnelConfig, installation milestoneConfig, verify 
 		q: c.QUIC, url: endpoint.String(), verify: verify, done: make(chan struct{}),
 		checkSecurity: c.CheckSecurity, status: client.ClientStatus{State: sessionstate.Created, Transport: "wss"},
 	}
-	sdk.handler, err = delivery.NewManagedHandler(c.Incoming, handlers.NewWithAccess(func() bool {
+	sdk.handler, err = delivery.NewManagedHandler(c.Incoming, c.applicationHandler(func() bool {
 		return sdk.Status().State == sessionstate.Ready
-	}, c.access))
+	}))
 	if err != nil {
 		return nil, err
 	}

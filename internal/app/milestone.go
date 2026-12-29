@@ -36,6 +36,7 @@ var ErrMilestone = errors.New("service: HTTP milestone unavailable")
 type milestoneConfig struct {
 	ArtifactDigest  string                `json:"artifact_digest"`
 	WSS             bool                  `json:"wss,omitempty"`
+	MixedUpload     bool                  `json:"mixed_upload,omitempty"`
 	Profile         string                `json:"profile"`
 	Address         string                `json:"address"`
 	Endpoint        string                `json:"revocation_endpoint"`
@@ -96,6 +97,9 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 		if c.WSS {
 			expectedFields++
 		}
+		if c.MixedUpload {
+			expectedFields++
+		}
 		if len(fields) != expectedFields || !c.Mixed.valid(fields["mixed"], c.RevocationEpoch, c.GrantID) || !c.JWT.valid(fields["jwt"], c.ValidUntil) {
 			return c, "", ErrMilestone
 		}
@@ -112,6 +116,9 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 	paths := []string{"/hello"}
 	if c.JWT != nil {
 		paths = append(paths, "/protected")
+		if c.MixedUpload {
+			paths = append(paths, milestoneUploadPath)
+		}
 		if c.JWT.BrowserSSE {
 			paths = append(paths, handlers.BrowserEventsPath)
 		}
@@ -119,7 +126,11 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 			paths = append(paths, handlers.BrowserSocketPath)
 		}
 	}
-	if r.Validate() != nil || r.ServiceID != "demo" || r.InstanceID != "demo-1" || r.Version != "1.0.0" || !slices.Equal(r.Paths, paths) || r.PathMode != "preserve" || r.RewriteMountHeaders || !r.ReadinessCheckConfigured || r.CredentialGeneration != nil {
+	instance := "demo-1"
+	if c.MixedUpload && c.WSS {
+		instance = "demo-2"
+	}
+	if r.Validate() != nil || r.ServiceID != "demo" || r.InstanceID != instance || r.Version != "1.0.0" || !slices.Equal(r.Paths, paths) || r.PathMode != "preserve" || r.RewriteMountHeaders || !r.ReadinessCheckConfigured || r.CredentialGeneration != nil {
 		return c, "", ErrMilestone
 	}
 	return c, filepath.Dir(absolute), nil

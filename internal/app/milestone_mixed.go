@@ -117,7 +117,14 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 	reg := c.Registration
 	binding := func(meta httpsig.Request, signed bool) (delivery.Binding, error) {
 		path, err := v1.DecodeRoutePath(meta.RawURI)
-		if err != nil || !slices.Contains(reg.Paths, path) || meta.Method != http.MethodGet {
+		method := http.MethodGet
+		if c.MixedUpload && path == milestoneUploadPath {
+			if signed {
+				return delivery.Binding{}, delivery.ErrForbidden
+			}
+			method = http.MethodPost
+		}
+		if err != nil || !slices.Contains(reg.Paths, path) || meta.Method != method {
 			return delivery.Binding{}, delivery.ErrForbidden
 		}
 		result := delivery.Binding{Target: reg.ServiceID, Instance: reg.InstanceID, Version: reg.Version, Prefix: path}
@@ -229,6 +236,9 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 	}
 	bound := bindReplay(config.TransportSecurity{QUIC: q, ValidUntil: hard}, "outgate:recipient:demo", store, authorities)
 	bound.access = access
+	if c.MixedUpload {
+		bound.uploadInstance = reg.InstanceID
+	}
 	if c.WSS {
 		tunnel, err = newMilestoneWSSTunnel(bound, c, mixed.gatewayPeer)
 	} else {
