@@ -168,9 +168,10 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			if err != nil {
 				return delivery.Binding{}, time.Time{}, err
 			}
-			// These routes run a separate one-shot authentication gate before
-			// dispatch. The shared Authorize callback also renews open streams.
-			duringDrain := c.JWT != nil && (c.JWT.BrowserWebSocket && expected.Prefix == handlers.BrowserSocketPath ||
+			// WSS can still deliver starts ordered before the gateway drain
+			// fence. They passed transport admission and still need this authority
+			// check, like renewals of existing browser streams.
+			duringDrain := c.WSS || c.JWT != nil && (c.JWT.BrowserWebSocket && expected.Prefix == handlers.BrowserSocketPath ||
 				c.JWT.BrowserSSE && expected.Prefix == handlers.BrowserEventsPath)
 			until, err := admit(ctx, publicTargets, duringDrain)
 			return expected, until, err
