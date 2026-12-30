@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ type milestoneConfig struct {
 	ArtifactDigest  string                `json:"artifact_digest"`
 	WSS             bool                  `json:"wss,omitempty"`
 	MixedUpload     bool                  `json:"mixed_upload,omitempty"`
+	PrivateNetwork  bool                  `json:"private_network,omitempty"`
 	Profile         string                `json:"profile"`
 	Address         string                `json:"address"`
 	Endpoint        string                `json:"revocation_endpoint"`
@@ -100,16 +102,16 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 		if c.MixedUpload {
 			expectedFields++
 		}
+		if c.PrivateNetwork {
+			expectedFields++
+		}
 		if len(fields) != expectedFields || !c.Mixed.valid(fields["mixed"], c.RevocationEpoch, c.GrantID) || !c.JWT.valid(fields["jwt"], c.ValidUntil) {
 			return c, "", ErrMilestone
 		}
 	default:
 		return c, "", ErrMilestone
 	}
-	host, port, err := net.SplitHostPort(c.Address)
-	ip := net.ParseIP(host)
-	endpoint, e := url.Parse(c.Endpoint)
-	if err != nil || ip == nil || !ip.IsLoopback() || port == "" || port == "0" || c.ServerName != host || e != nil || endpoint.Scheme != "https" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.Path != "/outgate/revocations" || endpoint.RawPath != "" || net.ParseIP(endpoint.Hostname()) == nil || !net.ParseIP(endpoint.Hostname()).IsLoopback() {
+	if !c.validEndpoints() {
 		return c, "", ErrMilestone
 	}
 	r := c.Registration
@@ -136,7 +138,33 @@ func readMilestone(ctx context.Context, name string) (milestoneConfig, string, e
 	return c, filepath.Dir(absolute), nil
 }
 
-// RunMilestone uses explicit loopback installation profiles and the authenticated
+func (c milestoneConfig) validEndpoints() bool {
+	host, port, err := net.SplitHostPort(c.Address)
+	ip := net.ParseIP(host)
+	endpoint, endpointErr := url.Parse(c.Endpoint)
+	if err != nil || ip == nil || port == "" || port == "0" || c.ServerName != host || endpointErr != nil ||
+		endpoint.Scheme != "https" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" ||
+		endpoint.Path != "/outgate/revocations" || endpoint.RawPath != "" {
+		return false
+	}
+	if !c.PrivateNetwork {
+		endpointIP := net.ParseIP(endpoint.Hostname())
+		return ip.IsLoopback() && endpointIP != nil && endpointIP.IsLoopback()
+	}
+	if c.Profile != protectedMilestoneProfile || !c.MixedUpload || ip.To4() == nil || !ip.IsPrivate() ||
+		ip.String() != host || endpoint.Hostname() != host {
+		return false
+	}
+	for _, value := range []string{port, endpoint.Port()} {
+		number, err := strconv.ParseUint(value, 10, 16)
+		if err != nil || number == 0 || strconv.FormatUint(number, 10) != value {
+			return false
+		}
+	}
+	return true
+}
+
+// RunMilestone uses explicit isolated demo installation profiles and the authenticated
 // gateway credential feed. The mixed profile also opens owned recipient replay.
 func RunMilestone(ctx context.Context, name string) (failure error) {
 	if ctx == nil {

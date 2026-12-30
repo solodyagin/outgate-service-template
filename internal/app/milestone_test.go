@@ -63,3 +63,36 @@ func TestMilestoneRejectsUnsupportedAuthorityAndNeverBootstrapsStores(t *testing
 		}
 	}
 }
+
+func TestMilestonePrivateNetworkPinsBothEndpointsToThePrivateHost(t *testing.T) {
+	base := milestoneConfig{
+		Profile: protectedMilestoneProfile, MixedUpload: true, PrivateNetwork: true,
+		Address: "10.203.0.1:17171", ServerName: "10.203.0.1",
+		Endpoint: "https://10.203.0.1:19443/outgate/revocations",
+	}
+	if !base.validEndpoints() {
+		t.Fatal("explicit private IPv4 endpoints refused")
+	}
+
+	for _, test := range []struct {
+		name string
+		edit func(*milestoneConfig)
+	}{
+		{"missing opt in", func(c *milestoneConfig) { c.PrivateNetwork = false }},
+		{"ordinary profile", func(c *milestoneConfig) { c.MixedUpload = false }},
+		{"different authority", func(c *milestoneConfig) { c.Endpoint = "https://10.203.0.2:19443/outgate/revocations" }},
+		{"public authority", func(c *milestoneConfig) {
+			c.Address, c.ServerName, c.Endpoint = "192.0.2.1:17171", "192.0.2.1", "https://192.0.2.1:19443/outgate/revocations"
+		}},
+		{"wrong TLS name", func(c *milestoneConfig) { c.ServerName = "10.203.0.2" }},
+		{"missing explicit port", func(c *milestoneConfig) { c.Endpoint = "https://10.203.0.1/outgate/revocations" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := base
+			test.edit(&c)
+			if c.validEndpoints() {
+				t.Fatal("unsafe private endpoints accepted")
+			}
+		})
+	}
+}
