@@ -248,9 +248,14 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 	// joined. Canceling a synchronizer immediately invalidates its snapshot.
 	sourceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
-	syncDone := make(chan error, 1)
-	go func() { syncDone <- syncer.Run(sourceCtx) }()
-	defer func() { cancel(); _ = syncer.Shutdown(context.Background()); <-syncDone }()
+	var syncDone chan error
+	defer func() {
+		cancel()
+		_ = syncer.Shutdown(context.Background())
+		if syncDone != nil {
+			<-syncDone
+		}
+	}()
 	var users *UserRevocations
 	if c.JWT != nil {
 		stage = "user revocations"
@@ -277,19 +282,24 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 			failure = errors.Join(failure, stopErr, runErr)
 		}()
 	}
-	// The gateway's replay barrier is real. Only startup waiting is retried here;
-	// no application request has been sent and no credential is fabricated.
+	// Poll the source and check its grant sequentially during startup. A
+	// freshness check against an empty store invalidates any in-flight
+	// snapshot, so concurrent polling can starve synchronization at real RTT.
 	stage = "credential synchronization"
 	startup, stopStartup := context.WithTimeout(ctx, 180*time.Second)
 	defer stopStartup()
+	grantTarget := revocation.CredentialEntry{ServiceID: "demo", Kind: "grant_id", Value: c.GrantID}
 	for {
-		if _, err = store.CheckCredentialFreshness(startup, revocation.CredentialEntry{ServiceID: "demo", Kind: "grant_id", Value: c.GrantID}); err == nil {
-			break
+		next := time.Now().Add(time.Second)
+		if err = syncer.Sync(startup); err == nil {
+			if _, err = store.CheckCredentialFreshness(startup, grantTarget); err == nil {
+				break
+			}
+			if errors.Is(err, revocation.ErrCredentialRevoked) {
+				return ErrMilestone
+			}
 		}
-		if errors.Is(err, revocation.ErrCredentialRevoked) {
-			return ErrMilestone
-		}
-		timer := time.NewTimer(200 * time.Millisecond)
+		timer := time.NewTimer(time.Until(next))
 		select {
 		case <-startup.Done():
 			timer.Stop()
@@ -300,6 +310,8 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 		case <-timer.C:
 		}
 	}
+	syncDone = make(chan error, 1)
+	go func() { syncDone <- syncer.Run(sourceCtx) }()
 	staticSource, err := client.StaticCredentials(snapshot)
 	if err != nil {
 		return err
