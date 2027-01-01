@@ -6,7 +6,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/quic-go/quic-go v0.65.0
-	github.com/solodyagin/outgate-sdk v0.0.0-20270101090929-b205495c9083
+	github.com/solodyagin/outgate-sdk v0.0.0-20270101092414-54f9a59671b3
 )
 
 require (

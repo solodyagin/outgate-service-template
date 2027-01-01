@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/solodyagin/outgate-sdk/client"
 	"github.com/solodyagin/outgate-sdk/delivery"
 	"github.com/solodyagin/outgate-sdk/httpsig"
@@ -285,7 +287,19 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 	var clientErr *client.Error
 	if errors.As(runErr, &clientErr) {
 		// Use the SDK's safe code. Connector errors may include remote data.
-		return errors.Join(runErr, milestoneStageFailure("tunnel "+string(clientErr.Code)))
+		stage := "tunnel " + string(clientErr.Code)
+		var application *quic.ApplicationError
+		var transport *quic.TransportError
+		var stream *quic.StreamError
+		switch {
+		case errors.As(runErr, &application):
+			stage += fmt.Sprintf(" (QUIC application 0x%x)", uint64(application.ErrorCode))
+		case errors.As(runErr, &transport):
+			stage += fmt.Sprintf(" (QUIC transport 0x%x)", uint64(transport.ErrorCode))
+		case errors.As(runErr, &stream):
+			stage += fmt.Sprintf(" (QUIC stream 0x%x)", uint64(stream.ErrorCode))
+		}
+		return errors.Join(runErr, milestoneStageFailure(stage))
 	}
 	return runErr
 }
