@@ -279,6 +279,14 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 	if uploadRenewal.Active() != 0 {
 		return errors.Join(runErr, milestoneStageFailure("public upload slot cleanup"))
 	}
+	if errors.Is(runErr, ErrSecurityState) {
+		return errors.Join(runErr, milestoneStageFailure("tunnel security check"))
+	}
+	var clientErr *client.Error
+	if errors.As(runErr, &clientErr) {
+		// Use the SDK's safe code. Connector errors may include remote data.
+		return errors.Join(runErr, milestoneStageFailure("tunnel "+string(clientErr.Code)))
+	}
 	return runErr
 }
 
