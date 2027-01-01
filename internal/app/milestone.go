@@ -240,7 +240,14 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 		return err
 	}
 	defer store.Close()
-	syncer, err := revocation.NewCredentialSynchronizer(ctx, revocation.CredentialSyncConfig{Store: store, Endpoint: c.Endpoint, TrustDomain: c.TrustDomain, GrantID: c.GrantID, ServerRoots: serverRoots, Certificate: snapshot.Certificate, CredentialExpiresAt: hard, Interval: time.Second, Timeout: time.Second})
+	credentialPoll := time.Second
+	if c.PrivateNetwork {
+		// The isolated remote profile needs room for the mTLS handshake and
+		// durable snapshot. Keep the protocol's 2s/2s polling limits and the
+		// SDK's independent 5s freshness and fail-closed behavior.
+		credentialPoll = 2 * time.Second
+	}
+	syncer, err := revocation.NewCredentialSynchronizer(ctx, revocation.CredentialSyncConfig{Store: store, Endpoint: c.Endpoint, TrustDomain: c.TrustDomain, GrantID: c.GrantID, ServerRoots: serverRoots, Certificate: snapshot.Certificate, CredentialExpiresAt: hard, Interval: credentialPoll, Timeout: credentialPoll})
 	if err != nil {
 		return err
 	}
@@ -290,7 +297,7 @@ func RunMilestone(ctx context.Context, name string) (failure error) {
 	defer stopStartup()
 	grantTarget := revocation.CredentialEntry{ServiceID: "demo", Kind: "grant_id", Value: c.GrantID}
 	for {
-		next := time.Now().Add(time.Second)
+		next := time.Now().Add(credentialPoll)
 		if err = syncer.Sync(startup); err == nil {
 			if _, err = store.CheckCredentialFreshness(startup, grantTarget); err == nil {
 				break
