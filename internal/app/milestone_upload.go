@@ -15,6 +15,7 @@ import (
 const milestoneUploadPath = "/upload"
 const milestoneUploadLimit = 16 << 20
 const milestoneUploadCheckpoint = 256 << 10
+const milestoneUploadMaxActive = 32
 
 // The loopback upload route streams the payload into a digest. Its receipt
 // identifies the replica that actually consumed the HTTP request.

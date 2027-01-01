@@ -138,19 +138,12 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 		return milestoneCredentialLease(ctx, hard, publicTargets, check)
 	}
 	var tunnel *Tunnel
-	admit := func(ctx context.Context, targets []revocation.CredentialEntry, duringDrain bool) (time.Time, error) {
-		available := func(status client.ClientStatus) bool {
-			return status.Connected && (status.State == sessionstate.Ready ||
-				duringDrain && status.State == sessionstate.Draining && status.LastErrorCode != client.SecurityFailure)
-		}
-		before := tunnel.Status()
-		if !available(before) || store.Ready(ctx) != nil {
+	admit := func(ctx context.Context, targets []revocation.CredentialEntry, original client.ClientStatus, duringDrain bool) (time.Time, error) {
+		if !sameMilestoneHTTPSession(original, tunnel.Status(), duringDrain) || store.Ready(ctx) != nil {
 			return time.Time{}, delivery.ErrUnavailable
 		}
 		until, err := milestoneCredentialLease(ctx, hard, targets, check)
-		after := tunnel.Status()
-		if err != nil || !available(after) || after.ConnectedSince != before.ConnectedSince ||
-			after.State == sessionstate.Ready && after.ReadySince != before.ReadySince {
+		if err != nil || !sameMilestoneHTTPSession(original, tunnel.Status(), duringDrain) {
 			if errors.Is(err, revocation.ErrCredentialRevoked) {
 				return time.Time{}, delivery.ErrForbidden
 			}
@@ -173,7 +166,7 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			// check, like renewals of existing browser streams.
 			duringDrain := c.WSS || c.JWT != nil && (c.JWT.BrowserWebSocket && expected.Prefix == handlers.BrowserSocketPath ||
 				c.JWT.BrowserSSE && expected.Prefix == handlers.BrowserEventsPath)
-			until, err := admit(ctx, publicTargets, duringDrain)
+			until, err := admit(ctx, publicTargets, tunnel.Status(), duringDrain)
 			return expected, until, err
 		}},
 		Prepare: func(ctx context.Context, peer *tls.ConnectionState, meta httpsig.Request) (delivery.Key, delivery.Binding, error) {
@@ -184,7 +177,7 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			if err != nil {
 				return delivery.Key{}, delivery.Binding{}, err
 			}
-			if _, err := admit(ctx, signedTargets, false); err != nil {
+			if _, err := admit(ctx, signedTargets, tunnel.Status(), false); err != nil {
 				return delivery.Key{}, delivery.Binding{}, err
 			}
 			return key, expected, nil
@@ -195,7 +188,7 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			if err != nil || verified.Binding() != expected || user != (expected.Prefix == "/protected") {
 				return time.Time{}, delivery.ErrForbidden
 			}
-			until, err := admit(ctx, signedTargets, false)
+			until, err := admit(ctx, signedTargets, tunnel.Status(), false)
 			if err != nil || !user {
 				return until, err
 			}
@@ -205,6 +198,37 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 			}
 			return until, err
 		},
+	}
+	var uploadRenewal *delivery.SecurityRenewal
+	if c.MixedUpload {
+		uploadRenewal, err = delivery.NewSecurityRenewal(delivery.RenewalOptions{MaxActive: milestoneUploadMaxActive})
+		if err != nil {
+			return err
+		}
+		incoming.Public.HTTPRenewal = &delivery.PublicHTTPRenewalConfig{
+			Paths: []string{milestoneUploadPath}, Renewal: uploadRenewal,
+			Authorize: func(ctx context.Context, peer *tls.ConnectionState, meta httpsig.Request) (delivery.Binding, delivery.RenewalAuthority, error) {
+				if !mixed.gatewayPeer(peer) {
+					return delivery.Binding{}, delivery.RenewalAuthority{}, delivery.ErrDelivery
+				}
+				expected, err := binding(meta, false)
+				if err != nil {
+					return delivery.Binding{}, delivery.RenewalAuthority{}, err
+				}
+				original := tunnel.Status()
+				// WSS starts preceding the drain fence can still reach admission.
+				initial, err := admit(ctx, publicTargets, original, c.WSS)
+				if err != nil {
+					return delivery.Binding{}, delivery.RenewalAuthority{}, err
+				}
+				return expected, delivery.RenewalAuthority{
+					ExpiresAt: hard, FreshUntil: initial,
+					Check: func(ctx context.Context) (time.Time, error) {
+						return admit(ctx, publicTargets, original, true)
+					},
+				}, nil
+			},
+		}
 	}
 	var renewal *delivery.SecurityRenewal
 	if c.JWT != nil && (c.JWT.BrowserSSE || c.JWT.BrowserWebSocket) {
@@ -252,7 +276,17 @@ func runMixedMilestone(ctx context.Context, root string, c milestoneConfig, q cl
 	if renewal.Active() != 0 {
 		return errors.Join(runErr, milestoneStageFailure("public session slot cleanup"))
 	}
+	if uploadRenewal.Active() != 0 {
+		return errors.Join(runErr, milestoneStageFailure("public upload slot cleanup"))
+	}
 	return runErr
+}
+
+func sameMilestoneHTTPSession(original, current client.ClientStatus, duringDrain bool) bool {
+	return original.Connected && current.Connected && !original.ConnectedSince.IsZero() &&
+		current.ConnectedSince.Equal(original.ConnectedSince) && current.Transport == original.Transport &&
+		(current.State == sessionstate.Ready && current.ReadySince.Equal(original.ReadySince) ||
+			duringDrain && current.State == sessionstate.Draining && current.LastErrorCode != client.SecurityFailure)
 }
 
 func (c mixedMilestoneConfig) gatewayPeer(peer *tls.ConnectionState) bool {

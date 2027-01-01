@@ -7,8 +7,47 @@ import (
 	"testing"
 	"time"
 
+	"github.com/solodyagin/outgate-sdk/client"
 	v1 "github.com/solodyagin/outgate-sdk/protocol/v1"
+	"github.com/solodyagin/outgate-sdk/sessionstate"
 )
+
+func TestMilestoneUploadRenewalKeepsOriginalSession(t *testing.T) {
+	original := client.ClientStatus{
+		Connected: true, State: sessionstate.Ready, Transport: "quic",
+		ConnectedSince: time.Unix(1, 0), ReadySince: time.Unix(2, 0),
+	}
+	draining := original
+	draining.State, draining.ReadySince = sessionstate.Draining, time.Time{}
+	newConnection := original
+	newConnection.ConnectedSince = time.Unix(3, 0)
+	newReadiness := original
+	newReadiness.ReadySince = time.Unix(3, 0)
+	revoked := draining
+	revoked.LastErrorCode = client.SecurityFailure
+	disconnected := original
+	disconnected.Connected = false
+	for _, tc := range []struct {
+		name        string
+		current     client.ClientStatus
+		duringDrain bool
+		want        bool
+	}{
+		{"original ready session", original, false, true},
+		{"existing upload during drain", draining, true, true},
+		{"new QUIC admission during drain", draining, false, false},
+		{"reconnected session", newConnection, true, false},
+		{"replaced readiness epoch", newReadiness, true, false},
+		{"security failure during drain", revoked, true, false},
+		{"disconnected session", disconnected, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sameMilestoneHTTPSession(original, tc.current, tc.duringDrain); got != tc.want {
+				t.Fatalf("same session = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestMilestoneRejectsUnsupportedAuthorityAndNeverBootstrapsStores(t *testing.T) {
 	root := t.TempDir()
